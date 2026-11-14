@@ -21,6 +21,10 @@ FIG_GRAPHS = ['Pubmed', 'Reddit', 'Arxiv', 'Products', 'Myciel17', 'Amazon', 'Pa
 # The FlashSparse kernel the paper reports (8x1 blocks with the row mapping).
 FLASHSPARSE_ALGO = 'fs_8_1_map'
 
+# The SSpMM kernel the paper reports. sspmm.csv also holds TSpMM ('tspmm'), SSpMM's dense
+# TC kernel; the paper's RMSE values are those of 'sspmm'.
+SSPMM_ALGO = 'sspmm'
+
 # COBRA's three tuned points, named as in Table 6: (i) most precise, (ii) balanced,
 # (iii) fastest.
 TARGETS = [('i', 'high'), ('ii', 'bal'), ('iii', 'low')]
@@ -69,7 +73,7 @@ def load_spmm(res_dir):
     if cus is not None:
         base['CuSparse-A2'] = _index(cus, 'a2')
         base['CuSparse-A3'] = _index(cus, 'a3')
-    for name, path, algo in [('SSpMM', 'sspmm/sspmm.csv', None),
+    for name, path, algo in [('SSpMM', 'sspmm/sspmm.csv', SSPMM_ALGO),
                              ('FlashSparse', 'flashsparse/flashsparse.csv', FLASHSPARSE_ALGO),
                              ('SparseTIR', 'sparsetir/sparsetir.csv', None)]:
         rows = read_csv(os.path.join(spmm, path))
