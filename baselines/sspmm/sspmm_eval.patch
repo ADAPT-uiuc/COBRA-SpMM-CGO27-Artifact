@@ -1,0 +1,148 @@
+diff --git a/SSpMM/sspmm_test.cpp b/SSpMM/sspmm_test.cpp
+index 22d0498..ff7c03b 100644
+--- a/SSpMM/sspmm_test.cpp
++++ b/SSpMM/sspmm_test.cpp
+@@ -66,8 +66,41 @@ void BmFN(std::string benchmark, int N, int vec_length, int kernel, bool sorted,
+         // Initialize the input operands
+         InType *values = new InType[nonzeros];
+         InType *rhs_matrix = new InType[K * N];
+-        MakeDenseMatrix<InType>(K, N, rhs_matrix, generator); 
+-        MakeDenseMatrix<InType>(1, nonzeros, values, generator);//
++        // MakeDenseMatrix<InType>(K, N, rhs_matrix, generator); 
++        {
++            const char* dense_path = getenv("DENSE_INPUT");
++            if (dense_path) {
++                FILE *fp = fopen(dense_path, "rb");
++                if (fp) {
++                    size_t read = fread(rhs_matrix, sizeof(InType), K * N, fp);
++                    fclose(fp);
++                    printf("Loaded dense input from %s (%zu elements)\n", dense_path, read);
++                } else {
++                    printf("Failed to open %s, using random\n", dense_path);
++                    MakeDenseMatrix<InType>(K, N, rhs_matrix, generator);
++                }
++            } else {
++                MakeDenseMatrix<InType>(K, N, rhs_matrix, generator);
++            }
++        }
++
++        // MakeDenseMatrix<InType>(1, nonzeros, values, generator);//
++        {
++            const char* values_path = getenv("VALUES_INPUT");
++            if (values_path) {
++                FILE *fp = fopen(values_path, "rb");
++                if (fp) {
++                    size_t read = fread(values, sizeof(InType), nonzeros, fp);
++                    fclose(fp);
++                    printf("Loaded values from %s (%zu elements)\n", values_path, read);
++                } else {
++                    printf("Failed to open %s, using ones\n", values_path);
++                    for (int i = 0; i < nonzeros; i++) values[i] = (InType)1.0f;
++                }
++            } else {
++                MakeDenseMatrix<InType>(1, nonzeros, values, generator);
++            }
++        }
+ 
+         float *output_value_host = new float[M * N];
+ 
+@@ -150,6 +183,8 @@ void BmFN(std::string benchmark, int N, int vec_length, int kernel, bool sorted,
+             double sp = 100.0 - ((double)nnz * 100 / M / K);
+             printf("M = %d, K = %d, N = %d, NNZ = %d, Sparsity = %lf%\n", M, K, N, nnz, sp);
+             printf("\033[33mWMMA on TC Avager Performance = \033[35m%lf\033[0m \033[33mGFlops\033[0m\n", Gperf);
++            double avg_msec = total_msec / (repeat - warmup);
++            printf("Average runtime = %lf ms\n", avg_msec);
+             // printf("A_size:%d  B_size:%d  C_size:%d\n", sizeof(d_value), sizeof(d_rhs_matrix), sizeof(d_output_value));
+             if(record){
+                 std::ofstream outFile;
+@@ -250,6 +285,16 @@ void BmFN(std::string benchmark, int N, int vec_length, int kernel, bool sorted,
+                 printf("Results verified: they agree.\n");
+             }
+             delete output_value_cuda;
++        }        
++        {
++            OutType *output_dump = new OutType[M * N];
++            checkCuda(cudaMemcpy(output_dump, d_output_value, M * N * sizeof(OutType), cudaMemcpyDeviceToHost));
++            std::string outname = "./data/output_" + benchmark.substr(benchmark.find_last_of("/") + 1) + ".bin";
++            FILE *fp = fopen(outname.c_str(), "wb");
++            fwrite(output_dump, sizeof(OutType), M * N, fp);
++            fclose(fp);
++            printf("Output written to %s (%d x %d)\n", outname.c_str(), M, N);
++            delete[] output_dump;
+         }
+ 
+         // Free the memory
+diff --git a/SSpMM/tspmm_test.cpp b/SSpMM/tspmm_test.cpp
+index fbf05a7..539a666 100644
+--- a/SSpMM/tspmm_test.cpp
++++ b/SSpMM/tspmm_test.cpp
+@@ -67,8 +67,41 @@ void BmFN(std::string benchmark, int N, int vec_length, int kernel, bool sorted,
+         // Initialize the input operands
+         InType *values = new InType[nonzeros];
+         InType *rhs_matrix = new InType[K * N];
+-        MakeDenseMatrix<InType>(K, N, rhs_matrix, generator); 
+-        MakeDenseMatrix<InType>(1, nonzeros, values, generator);//make a matrix: 1 x (nnz*veclength)
++        // MakeDenseMatrix<InType>(K, N, rhs_matrix, generator); 
++        {
++            const char* dense_path = getenv("DENSE_INPUT");
++            if (dense_path) {
++                FILE *fp = fopen(dense_path, "rb");
++                if (fp) {
++                    size_t read = fread(rhs_matrix, sizeof(InType), K * N, fp);
++                    fclose(fp);
++                    printf("Loaded dense input from %s (%zu elements)\n", dense_path, read);
++                } else {
++                    printf("Failed to open %s, using random\n", dense_path);
++                    MakeDenseMatrix<InType>(K, N, rhs_matrix, generator);
++                }
++            } else {
++                MakeDenseMatrix<InType>(K, N, rhs_matrix, generator);
++            }
++        }
++
++        // MakeDenseMatrix<InType>(1, nonzeros, values, generator);//make a matrix: 1 x (nnz*veclength)
++        {
++            const char* values_path = getenv("VALUES_INPUT");
++            if (values_path) {
++                FILE *fp = fopen(values_path, "rb");
++                if (fp) {
++                    size_t read = fread(values, sizeof(InType), nonzeros, fp);
++                    fclose(fp);
++                    printf("Loaded values from %s (%zu elements)\n", values_path, read);
++                } else {
++                    printf("Failed to open %s, using ones\n", values_path);
++                    for (int i = 0; i < nonzeros; i++) values[i] = (InType)1.0f;
++                }
++            } else {
++                MakeDenseMatrix<InType>(1, nonzeros, values, generator);
++            }
++        }
+ 
+         float *output_value_host = new float[M * N];
+ 
+@@ -154,6 +187,8 @@ void BmFN(std::string benchmark, int N, int vec_length, int kernel, bool sorted,
+             else Gperf = Gperf1;
+             printf("M = %d, K = %d, N = %d, NNZ = %d\n", M, K, N, nnz);
+             printf("\033[33mWMMA on TC Avager Performance = \033[35m%lf\033[0m \033[33mGFlops\033[0m\n", Gperf);
++            double avg_msec = total_msec / (repeat - warmup);
++            printf("Average runtime = %lf ms\n", avg_msec);
+             if(record){
+                 std::ofstream outFile;
+             //-------------edit here to change the output file-----------------------------
+@@ -207,6 +242,16 @@ void BmFN(std::string benchmark, int N, int vec_length, int kernel, bool sorted,
+             }
+             delete output_value_cuda;
+         }
++        {
++            OutType *output_dump = new OutType[M * N];
++            checkCuda(cudaMemcpy(output_dump, d_output_value, M * N * sizeof(OutType), cudaMemcpyDeviceToHost));
++            std::string outname = "./data/output_" + benchmark.substr(benchmark.find_last_of("/") + 1) + ".bin";
++            FILE *fp = fopen(outname.c_str(), "wb");
++            fwrite(output_dump, sizeof(OutType), M * N, fp);
++            fclose(fp);
++            printf("Output written to %s (%d x %d)\n", outname.c_str(), M, N);
++            delete[] output_dump;
++        }
+ 
+         // Free the memory
+         cudaFree(d_row_offsets);

@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Build an eval-style CSV from the tuner's own curve instead of eval_bash_cobra*.sh.
+
+eval_bash_cobra_gpu.sh runs a hand-written table of configurations. This script
+takes the same kind of output -- one row per (graph, precision, algorithm) with
+the measured preprocessing time, error, runtime and std -- but picks the
+configurations from `$OUT_DIR/cobra_curve/cobra_curve.csv` (sweep_cobra_curve.py), i.e. from what
+cobra_tune actually emits as its error threshold is swept.
+
+Three operating points per graph, named to match the eval CSV's convention:
+
+    high   most precise      the lowest rmse the tuner can reach (threshold 0)
+    bal    in between        see --mid
+    low    most performant   the fastest point the tuner can reach (threshold inf)
+
+--mid logmid (default) puts the middle point at the geometric midpoint of the
+error axis -- the point whose log(rmse) is closest to halfway between the two
+extremes -- so it is the natural "half the error budget" choice on a log scale.
+--mid knee instead takes the point furthest (in normalised log-log space) from
+the chord joining the two extremes, i.e. the corner of the trade-off curve.
+
+Candidates are restricted to the curve's own non-dominated staircase, so the
+middle point is never one that some other tuner point already beats on both
+axes. Where the error axis is degenerate (Myciel17 has just two distinct rmse
+values across 31 points) the middle falls back to the fastest point that matches
+the precise point's error -- same accuracy, less time.
+
+Output:
+    cobra_eval_tuned.csv          graph,preci,algo,pre,err,time,std  (eval schema)
+    cobra_eval_tuned_configs.csv  the same rows plus the configuration and the
+                                  threshold that selected it, so every number is
+                                  traceable back to a cobra_tune invocation
+"""
+import argparse, csv, math, os
+
+import paths
+from collections import defaultdict
+
+CURVE = os.path.join(paths.OUT_DIR, 'cobra_curve', 'cobra_curve.csv')
+CURVE_BF16 = os.path.join(paths.OUT_DIR, 'cobra_curve', 'cobra_curve_bf16.csv')
+OUT = os.path.join(paths.OUT_DIR, 'cobra_eval_tuned.csv')
+OUT_CFG = os.path.join(paths.OUT_DIR, 'cobra_eval_tuned_configs.csv')
+
+# graph order as eval_bash_cobra_gpu.sh emits it
+ORDER = ['Pubmed', 'Reddit', 'Arxiv', 'Products', 'Myciel17', 'Amazon',
+         'Packing', 'LiveJournal']
+
+EVAL_FIELDS = ['graph', 'preci', 'algo', 'pre', 'err', 'time', 'std']
+CFG_FIELDS = EVAL_FIELDS + ['threshold', 'exe', 'matrix_dir', 'reorder',
+                            'cols_per_tile', 'degree_threshold',
+                            'block_density', 'block_skip', 'tc_acc']
+
+
+def staircase(pts):
+    """Non-dominated points of the tuner's own curve (increasing rmse, falling time)."""
+    out, best = [], float('inf')
+    for r in sorted(pts, key=lambda r: (float(r['time_ms']), float(r['rmse']))):
+        if float(r['rmse']) < best:
+            out.append(r)
+            best = float(r['rmse'])
+    return sorted(out, key=lambda r: float(r['rmse']))
+
+
+def pick_mid(cands, lo, hi, how):
+    """Choose the in-between point from `cands` given the two extremes."""
+    e_lo, e_hi = float(lo['rmse']), float(hi['rmse'])
+    if not cands:
+        return None
+    if e_hi <= e_lo * (1 + 1e-9):       # degenerate error axis
+        return min(cands, key=lambda r: float(r['time_ms']))
+    if how == 'logmid':
+        target = 0.5 * (math.log(e_lo) + math.log(e_hi))
+        return min(cands, key=lambda r: abs(math.log(float(r['rmse'])) - target))
+    # knee: furthest from the chord between the extremes in normalised log-log space
+    t_lo, t_hi = math.log(float(lo['time_ms'])), math.log(float(hi['time_ms']))
+    le_lo, le_hi = math.log(e_lo), math.log(e_hi)
+    de, dt = le_hi - le_lo, t_hi - t_lo
+    norm = math.hypot(de, dt) or 1.0
+
+    def dist(r):
+        x = math.log(float(r['rmse'])) - le_lo
+        y = math.log(float(r['time_ms'])) - t_lo
+        return abs(de * y - dt * x) / norm
+
+    return max(cands, key=dist)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--curve', nargs='+', default=[CURVE, CURVE_BF16],
+                   help='curve CSV(s); one per precision (default: fp16 then bf16)')
+    p.add_argument('--out', default=OUT)
+    p.add_argument('--mid', choices=['logmid', 'knee'], default='logmid')
+    args = p.parse_args()
+
+    # {(graph, preci): [rows]} -- precision comes from the executable name, so a
+    # curve file never has to carry it.
+    rows = defaultdict(list)
+    seen_prec = []
+    for path in args.curve:
+        if not os.path.exists(path):
+            print(f"  skipping missing {path}")
+            continue
+        with open(path) as fh:
+            for r in csv.DictReader(fh):
+                preci = 'bf16' if 'BF16' in r['exe'] else 'fp16'
+                if preci not in seen_prec:
+                    seen_prec.append(preci)
+                rows[(r['graph'], preci)].append(r)
+
+    graphs = ORDER + [g for (g, _p) in rows if g not in ORDER]
+    eval_rows, cfg_rows = [], []
+    for g in dict.fromkeys(graphs):
+      for preci in seen_prec:
+        if (g, preci) not in rows:
+            continue
+        pts = rows[(g, preci)]
+        front = staircase(pts)
+        precise = min(pts, key=lambda r: (float(r['rmse']), float(r['time_ms'])))
+        fastest = min(pts, key=lambda r: (float(r['time_ms']), float(r['rmse'])))
+        chosen = {id(precise), id(fastest)}
+        mid = pick_mid([r for r in front if id(r) not in chosen],
+                       precise, fastest, args.mid)
+
+        # When the tuner's whole curve collapses to one operating point, the most
+        # precise and the most performant config are the same row; emitting it
+        # twice under two names would imply a trade-off that does not exist.
+        # Myciel17/bf16 on the 64x64 build is exactly this: 31 tuner outputs, one
+        # rmse (0.149759), a 0.41% spread in time. degree_threshold only governs
+        # CSR-residue rows and that graph has essentially none.
+        points = (('high', precise), ('bal', mid), ('low', fastest))
+        if precise is fastest:
+            print(f"  {g}/{preci}: curve collapses to a single point -- "
+                  f"emitting 'high' only")
+            points = (('high', precise),)
+        for algo, r in points:
+            if r is None:
+                print(f"  {g}/{preci}: no distinct middle point -- 'bal' omitted")
+                continue
+            row = {'graph': g, 'preci': preci, 'algo': algo, 'pre': r['pre'],
+                   'err': r['rmse'], 'time': r['time_ms'], 'std': r['std_ms']}
+            eval_rows.append(row)
+            cfg_rows.append({**row, 'threshold': r['threshold'], 'exe': r['exe'],
+                             'matrix_dir': r['matrix_dir'], 'reorder': r['reorder'],
+                             'cols_per_tile': r['cols_per_tile'],
+                             'degree_threshold': r['degree_threshold'],
+                             'block_density': r['block_density'],
+                             'block_skip': r['block_skip'], 'tc_acc': r['tc_acc']})
+
+    with open(args.out, 'w', newline='') as fh:
+        w = csv.DictWriter(fh, fieldnames=EVAL_FIELDS)
+        w.writeheader()
+        w.writerows(eval_rows)
+    cfg_path = args.out.replace('.csv', '_configs.csv')
+    with open(cfg_path, 'w', newline='') as fh:
+        w = csv.DictWriter(fh, fieldnames=CFG_FIELDS)
+        w.writeheader()
+        w.writerows(cfg_rows)
+    print(f"wrote {args.out} ({len(eval_rows)} rows) and {cfg_path}")
+
+
+if __name__ == '__main__':
+    main()

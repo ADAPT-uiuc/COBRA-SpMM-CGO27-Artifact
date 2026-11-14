@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Compare a run of run_spmm.sh against expected/.
+
+1. The tuner's curve (cobra_curve{,_bf16}.csv), row by row on (graph, threshold). This is
+   the reproducible part, and it decides PASS/FAIL:
+     * the plan must match: executable, ordering, TCs, tile, degree threshold, block
+       density, block skip and TC accumulator;
+     * RMSE must match to a relative 1e-3 (the dense input and the orderings are fixed);
+     * time is reported as a ratio and flagged above --time-tol (GPUs and clocks differ).
+2. The three reported points (cobra_eval_tuned_configs.csv: high, bal, low), for
+   information. They are picked from the curve by measured time, so where several plans
+   tie on RMSE or lie within timing noise of each other (Pubmed's plans all take
+   0.0427-0.0430 ms), a different plan can be picked without anything being wrong.
+
+Usage: check_tuned.py <run_dir> <expected_dir> [--time-tol 0.15]
+"""
+import argparse, csv, os, sys
+
+PLAN = ['exe', 'reorder', 'allow_tc', 'cols_per_tile', 'degree_threshold',
+        'block_density', 'block_skip', 'tc_acc']
+
+
+def load(path, key):
+    return {key(r): r for r in csv.DictReader(open(path))} if os.path.exists(path) else None
+
+
+ap = argparse.ArgumentParser()
+ap.add_argument('run_dir'); ap.add_argument('expected_dir')
+ap.add_argument('--time-tol', type=float, default=0.15)
+a = ap.parse_args()
+
+bad = 0
+for name in ('cobra_curve.csv', 'cobra_curve_bf16.csv'):
+    run = load(os.path.join(a.run_dir, 'cobra_curve', name), lambda r: (r['graph'], r['threshold']))
+    exp = load(os.path.join(a.expected_dir, name), lambda r: (r['graph'], r['threshold']))
+    if run is None:
+        continue
+    rows = plan_bad = rmse_bad = slow = 0
+    worst = 0.0
+    for k, r in run.items():
+        e = exp.get(k)
+        if e is None:
+            print(f"  {name}: {k} not in expected"); bad += 1; continue
+        rows += 1
+        diff = [f"{c} {r[c]} vs {e[c]}" for c in PLAN if r[c] != e[c]]
+        if diff:
+            plan_bad += 1; print(f"  {name}: {k[0]} threshold {k[1]}: plan differs: {', '.join(diff)}")
+        if abs(float(r['rmse']) - float(e['rmse'])) > 1e-3 * abs(float(e['rmse'])):
+            rmse_bad += 1; print(f"  {name}: {k[0]} threshold {k[1]}: RMSE {r['rmse']} vs {e['rmse']}")
+        dev = float(r['time_ms']) / float(e['time_ms']) - 1
+        worst = max(worst, abs(dev)); slow += abs(dev) > a.time_tol
+    bad += plan_bad + rmse_bad
+    print(f"{name}: {rows} tuner plans; plan mismatches {plan_bad}; RMSE mismatches {rmse_bad}; "
+          f"largest time deviation {100 * worst:.1f}% ({slow} beyond {100 * a.time_tol:.0f}%)")
+
+run = load(os.path.join(a.run_dir, 'cobra_eval_tuned_configs.csv'),
+           lambda r: (r['graph'], r['preci'], r['algo']))
+exp = load(os.path.join(a.expected_dir, 'cobra_eval_tuned_configs.csv'),
+           lambda r: (r['graph'], r['preci'], r['algo']))
+if run:
+    print(f"\nReported points (informational)\n{'graph':<12}{'prec':<6}{'point':<6}{'plan':<6}"
+          f"{'rmse':>12}{'expected':>12}{'time ms':>10}{'expected':>10}{'ratio':>7}")
+    for k, r in run.items():
+        e = exp.get(k)
+        if e is None:
+            print(f"{k[0]:<12}{k[1]:<6}{k[2]:<6} not in expected"); continue
+        same = all(r[c] == e[c] for c in PLAN if c in r)
+        note = '' if same else '  other plan: ' + ', '.join(
+            f"{c} {r[c]} vs {e[c]}" for c in PLAN if c in r and r[c] != e[c])
+        print(f"{k[0]:<12}{k[1]:<6}{k[2]:<6}{'same' if same else 'other':<6}"
+              f"{float(r['err']):>12.6g}{float(e['err']):>12.6g}{float(r['time']):>10.4f}"
+              f"{float(e['time']):>10.4f}{float(r['time']) / float(e['time']):>7.3f}{note}")
+
+print('\nPASS' if not bad else f'\nFAIL ({bad} mismatches in the tuner curve)')
+sys.exit(1 if bad else 0)

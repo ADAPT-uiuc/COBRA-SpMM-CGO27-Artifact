@@ -1,0 +1,39 @@
+--- a/TCGNN_kernel.cu
++++ b/TCGNN_kernel.cu
+@@ -393,19 +393,25 @@
+ 			dense_X[idx] = 0;
+ 		}
+ 
+-		// Initialize sparse_A by using BLK_H (16) threads from the warp-0.
+-		// currently fetch all neighbors of the current nodes.
+-		// then to see whether it can fit into current TC_block frame of column.		
++		// ===================== ABLATION =====================
++		// Upstream rescans the ENTIRE row-window edge list once per TC block and
++		// keeps only the 8 columns in range -- O(edges_per_window) per TC block,
++		// i.e. quadratic in degree.  Here we instead pretend that per-TC-block
++		// metadata was precomputed (hoisted into preprocessing), so filling the
++		// tile is a direct O(BLK_W) indexed read.  Global-memory traffic is
++		// comparable to reading a precomputed AToX index array (8 ints).
++		//
++		// NOTE: OUTPUT IS NUMERICALLY WRONG.  This measures the speed ceiling of
++		// "gather + tensor-core MMA" only; it is not a working SpMM.
++		if (tid < BLK_W){
++			unsigned e = eIdx_start + i * BLK_W + tid;
++			sparse_AToX_index[tid] = (e < eIdx_end) ? edgeList[e] : (numNodes + 1);
++		}
+ 		#pragma unroll
+-		for (unsigned eIdx = eIdx_start + tid; eIdx < eIdx_end; eIdx += threadPerBlock){
+-			unsigned col = edgeToColumn[eIdx];
+-			if (i * BLK_W <= col && col < (i + 1) * BLK_W){			// if the edge in the current TC_block frame of column.
+-				unsigned row_local = edgeToRow[eIdx] % BLK_H;
+-				unsigned col_local = col % BLK_W;
+-				sparse_A[row_local * BLK_W + col_local] = 1;		// set the edge of the sparse_A.
+-				sparse_AToX_index[col_local] = edgeList[eIdx];		// record the mapping from sparse_A colId to rowId of dense_X.
+-			}		
++		for (unsigned idx = tid; idx < BLK_H * BLK_W; idx += threadPerBlock){
++			sparse_A[idx] = 1;		// MMA cost is value-independent; densest case.
+ 		}
++		// ====================================================
+ 
+ 		__syncthreads();
+ 

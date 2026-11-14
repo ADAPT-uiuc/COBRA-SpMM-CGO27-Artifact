@@ -1,0 +1,99 @@
+#!/bin/bash
+# Reproduces every evaluation result of the paper (Sec. 6 and the appendix) on this GPU, then
+# generates the figures, tables and quoted numbers. Runs on the host and starts one container
+# per experiment, so it needs Docker with the NVIDIA Container Toolkit.
+#
+#   scripts/run_all.sh [options]
+#     --data DIR      the dataset (original matrices in DIR/<graph>/, COBRA's Louvain orderings
+#                     in DIR/louvain/<graph>/, the shipped Pareto sweep in DIR/pareto/h100nvl/)
+#                     default: $DATA or ./data
+#     --results DIR   where results go (default: ./results/<gpu>)
+#     --a100 DIR      A100 results to merge into Fig. 7 and Table 6 (from a run on an A100)
+#     --only STEPS    comma-separated subset of: build,spmm,baselines,gnn,ablations,paper
+#     --pareto        also rerun the exhaustive Pareto sweep (days; the H100 sweep ships)
+#
+# Each step writes a marker when it completes, so rerunning resumes where it stopped.
+# Delete <results>/.done/<step> to redo a step.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+DATA=${DATA:-$ROOT/data}; RESULTS=""; A100=""; ONLY="build,spmm,baselines,gnn,ablations,paper"
+PARETO=0
+while [ $# -gt 0 ]; do
+    case $1 in
+        --data) DATA=$2; shift 2;;
+        --results) RESULTS=$2; shift 2;;
+        --a100) A100=$2; shift 2;;
+        --only) ONLY=$2; shift 2;;
+        --pareto) PARETO=1; shift;;
+        *) echo "unknown option $1"; exit 2;;
+    esac
+done
+DATA=$(cd "$DATA" && pwd)
+GPU=$(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)
+case $GPU in
+    *H100*) TAG=h100nvl; SSPMM_ARCH=hopper;;
+    *A100*) TAG=a100; SSPMM_ARCH=ampere;;
+    *) echo "unsupported GPU: $GPU (the artifact targets the H100 and the A100)"; exit 1;;
+esac
+R=${RESULTS:-$ROOT/results/$TAG}
+mkdir -p "$R/.done" "$R/spmm/cobra" "$R/spmm/sspmm" "$R/spmm/flashsparse" "$R/spmm/sparsetir" \
+         "$R/gnn/flashsparse" "$R/gnn/tcgnn"
+R=$(cd "$R" && pwd)
+echo "GPU: $GPU    data: $DATA    results: $R"
+
+want() { [[ ",$ONLY," == *",$1,"* ]]; }
+step() {   # step <name> <command...>
+    local name=$1; shift
+    if [ -f "$R/.done/$name" ]; then echo "--- $name (done)"; return; fi
+    echo "=== $name  ($(date '+%F %T'))"
+    local t0=$SECONDS
+    "$@" 2>&1 | tee "$R/.done/$name.log" | grep -E '^\[|PASS|FAIL|error|Error' || true
+    if [ "${PIPESTATUS[0]}" -ne 0 ]; then echo "$name failed; see $R/.done/$name.log"; exit 1; fi
+    echo "$((SECONDS - t0)) s" > "$R/.done/$name"
+    echo "    $name: $((SECONDS - t0)) s"
+}
+DOCKER=(docker run --rm --gpus all --user "$(id -u):$(id -g)" -v "$DATA:/data:ro")
+cobra()   { "${DOCKER[@]}" -v "$R/spmm/cobra:/results" cobra "$@"; }
+gala()    { "${DOCKER[@]}" -v "$R:/results" cobra-gala "$@"; }
+
+if want build; then
+    step build bash -c "
+        docker build -f '$ROOT/docker/cobra.Dockerfile' -t cobra '$ROOT' &&
+        docker build -f '$ROOT/docker/cobra-gala.Dockerfile' -t cobra-gala '$ROOT' &&
+        docker build --build-arg ARCH=$SSPMM_ARCH -t cobra-sspmm '$ROOT/baselines/sspmm' &&
+        docker build -t cobra-flashsparse '$ROOT/baselines/flashsparse' &&
+        docker build -t cobra-sparsetir '$ROOT/baselines/sparsetir' &&
+        docker build -t cobra-tcgnn '$ROOT/baselines/tcgnn'"
+fi
+if want spmm; then   # Fig. 7, Table 6, Sec. 6.3
+    step cusparse      cobra bash scripts/run_cusparse.sh
+    step cobra_spmm    cobra bash scripts/run_spmm.sh
+    step preprocessing cobra bash scripts/run_preprocessing.sh
+fi
+if want baselines; then
+    step sspmm       "${DOCKER[@]}" -v "$R/spmm/sspmm:/results" cobra-sspmm
+    step flashsparse "${DOCKER[@]}" -v "$R/spmm/flashsparse:/results" cobra-flashsparse
+    step sparsetir   "${DOCKER[@]}" -v "$R/spmm/sparsetir:/results" cobra-sparsetir
+fi
+if want gnn; then    # Table 7, Fig. 8, Table 8
+    step gnn_cobra       gala bash scripts/run_gnn.sh
+    step gnn_sensitivity gala bash scripts/run_layer_sensitivity.sh
+    step gnn_flashsparse "${DOCKER[@]}" -v "$R/gnn/flashsparse:/results" cobra-flashsparse gcn
+    step gnn_tcgnn       "${DOCKER[@]}" -v "$R/gnn/tcgnn:/results" cobra-tcgnn
+fi
+if want ablations; then   # Sec. 6.6, appendix
+    step ablations cobra bash scripts/run_ablations.sh
+fi
+if [ "$PARETO" = 1 ]; then
+    mkdir -p "$R/pareto"
+    step pareto "${DOCKER[@]}" -v "$R/pareto:/results" -e OUTDIR=/results cobra bash scripts/run_pareto.sh
+fi
+if want paper; then
+    SWEEP=/data/pareto/h100nvl; [ "$PARETO" = 1 ] && SWEEP=/results/pareto
+    extra=(); [ -n "$A100" ] && extra=(-v "$(cd "$A100" && pwd):/a100:ro")
+    rm -f "$R/.done/paper"
+    step paper docker run --rm --user "$(id -u):$(id -g)" -v "$DATA:/data:ro" -v "$R:/results" \
+        "${extra[@]}" cobra bash scripts/make_paper.sh /results --sweep "$SWEEP" --data /data \
+        $([ -n "$A100" ] && echo --a100 /a100)
+    echo "figures, tables and numbers: $R/paper/"
+fi

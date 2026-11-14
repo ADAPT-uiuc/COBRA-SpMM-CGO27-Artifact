@@ -1,0 +1,31 @@
+--- a/TCGNN_conv/setup.py
++++ b/TCGNN_conv/setup.py
+@@ -1,14 +1,25 @@
++import os
++
+ from setuptools import setup
+ from torch.utils.cpp_extension import BuildExtension, CUDAExtension
+ 
++# CUDA 11.1's nvcc refuses host compilers newer than gcc-10, and the system
++# default here is gcc-13.  Point nvcc at the same compiler distutils uses for
++# the .cpp side (set via CXX in env_tcgnn.sh) so both halves match.
++nvcc_flags = ['-O3']
++host_cxx = os.environ.get('CXX')
++if host_cxx:
++    nvcc_flags.append('-ccbin=' + host_cxx)
++
+ setup(
+     name='TCGNN',
+     ext_modules=[
+         CUDAExtension('TCGNN', [
+             'TCGNN.cpp',
+             'TCGNN_kernel.cu',
+-        ])
++        ],
++        extra_compile_args={'cxx': ['-O3'], 'nvcc': nvcc_flags})
+     ],
+     cmdclass={
+         'build_ext': BuildExtension
+-    })
+\ No newline at end of file
++    })
