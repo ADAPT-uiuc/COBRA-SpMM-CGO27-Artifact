@@ -45,7 +45,8 @@ def main():
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
 
-    gpus = [('H100', load_spmm(a.h100))] + ([('A100', load_spmm(a.a100))] if a.a100 else [])
+    gpus = [('H100', load_spmm(a.h100, 'H100'))] + (
+        [('A100', load_spmm(a.a100, 'A100'))] if a.a100 else [])
     # r[(gpu, target, col)] = [(speedup, rel_rmse), ...] over graphs
     r = {(gpu, t, col): ratios(d, col[0], col[1], algo)
          for gpu, d in gpus for t, algo in TARGETS for col in COLS}

@@ -9,14 +9,21 @@
 #                     default: $DATA or ./data
 #     --results DIR   where results go (default: ./results/<gpu>)
 #     --a100 DIR      A100 results to merge into Fig. 7 and Table 6 (from a run on an A100)
-#     --only STEPS    comma-separated subset of: build,spmm,baselines,gnn,ablations,paper
+#     --only STEPS    comma-separated subset of: build,calibration,spmm,baselines,gnn,ablations,paper
+#                     (default: all but calibration on an H100; build,spmm,baselines on an A100)
 #     --pareto        also rerun the exhaustive Pareto sweep (days; the H100 sweep ships)
+#
+# The GPU is detected with nvidia-smi. An H100 builds COBRA for sm_90a with
+# configs/h100nvl/, an A100 for sm_80 with configs/a100/. The A100 runs only the SpMM part of
+# the paper (Fig. 7 (17)-(32) and the A100 rows of Table 6); everything else is H100-only.
+# `calibration` reruns the calibration into <results>/calib/ (the shipped configs/<gpu>/ file
+# is what the other steps use).
 #
 # Each step writes a marker when it completes, so rerunning resumes where it stopped.
 # Delete <results>/.done/<step> to redo a step.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-DATA=${DATA:-$ROOT/data}; RESULTS=""; A100=""; ONLY="build,spmm,baselines,gnn,ablations,paper"
+DATA=${DATA:-$ROOT/data}; RESULTS=""; A100=""; ONLY=""
 PARETO=0
 while [ $# -gt 0 ]; do
     case $1 in
@@ -31,15 +38,27 @@ done
 DATA=$(cd "$DATA" && pwd)
 GPU=$(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)
 case $GPU in
-    *H100*) TAG=h100nvl; SSPMM_ARCH=hopper;;
-    *A100*) TAG=a100; SSPMM_ARCH=ampere;;
+    *H100*) TAG=h100nvl; COBRA_ARCH=90a; SSPMM_ARCH=hopper
+            ONLY=${ONLY:-build,spmm,baselines,gnn,ablations,paper};;
+    *A100*) TAG=a100; COBRA_ARCH=80; SSPMM_ARCH=ampere
+            ONLY=${ONLY:-build,spmm,baselines};;
     *) echo "unsupported GPU: $GPU (the artifact targets the H100 and the A100)"; exit 1;;
 esac
+if [ "$TAG" = a100 ] && [[ ",$ONLY," == *,gnn,* || ",$ONLY," == *,ablations,* || "$PARETO" = 1 ]]; then
+    echo "gnn, ablations and the Pareto sweep are H100-only in the paper; not run on the A100"; exit 2
+fi
 R=${RESULTS:-$ROOT/results/$TAG}
 mkdir -p "$R/.done" "$R/spmm/cobra" "$R/spmm/sspmm" "$R/spmm/flashsparse" "$R/spmm/sparsetir" \
          "$R/gnn/flashsparse" "$R/gnn/tcgnn"
 R=$(cd "$R" && pwd)
 echo "GPU: $GPU    data: $DATA    results: $R"
+{   # testbed record for Sec. 6.2 (GPU, driver, CPU, RAM, Docker)
+    echo "date: $(date '+%F %T %Z')"; echo "host kernel: $(uname -r)"
+    nvidia-smi --query-gpu=name,memory.total,driver_version,clocks.max.sm,clocks.max.mem --format=csv
+    echo; lscpu | grep -E '^(Model name|Socket|Core|Thread|CPU\(s\))'
+    echo; free -g | head -2; echo; docker version --format 'docker {{.Server.Version}}'
+    echo; nvidia-smi -q
+} > "$R/env.txt" 2>&1 || true
 
 want() { [[ ",$ONLY," == *",$1,"* ]]; }
 step() {   # step <name> <command...>
@@ -54,21 +73,43 @@ step() {   # step <name> <command...>
 }
 DOCKER=(docker run --rm --gpus all --user "$(id -u):$(id -g)" -v "$DATA:/data:ro")
 cobra()   { "${DOCKER[@]}" -v "$R/spmm/cobra:/results" cobra "$@"; }
+calib()   { "${DOCKER[@]}" -v "$R/calib:/results" cobra "$@"; }
 gala()    { "${DOCKER[@]}" -v "$R:/results" cobra-gala "$@"; }
 
 if want build; then
-    step build bash -c "
-        docker build -f '$ROOT/docker/cobra.Dockerfile' -t cobra '$ROOT' &&
+    h100_only=""
+    [ "$TAG" = h100nvl ] && h100_only="&&
         docker build -f '$ROOT/docker/cobra-gala.Dockerfile' -t cobra-gala '$ROOT' &&
+        docker build -t cobra-tcgnn '$ROOT/baselines/tcgnn'"
+    step build bash -c "
+        docker build -f '$ROOT/docker/cobra.Dockerfile' -t cobra \
+            --build-arg COBRA_ARCH=$COBRA_ARCH --build-arg GPU_TAG=$TAG '$ROOT' &&
         docker build --build-arg ARCH=$SSPMM_ARCH -t cobra-sspmm '$ROOT/baselines/sspmm' &&
         docker build -t cobra-flashsparse '$ROOT/baselines/flashsparse' &&
-        docker build -t cobra-sparsetir '$ROOT/baselines/sparsetir' &&
-        docker build -t cobra-tcgnn '$ROOT/baselines/tcgnn'"
+        docker build -t cobra-sparsetir '$ROOT/baselines/sparsetir' $h100_only"
+fi
+# The cobra image is built for one GPU; refuse to run it on the other.
+if want calibration || want spmm || want ablations; then
+    img_tag=$(docker image inspect cobra --format '{{range .Config.Env}}{{println .}}{{end}}' \
+              2>/dev/null | sed -n 's/^GPU_TAG=//p')
+    if [ "$img_tag" != "$TAG" ]; then
+        echo "the cobra image was built for '${img_tag:-?}', this GPU needs '$TAG'; rerun with --only build"; exit 1
+    fi
+fi
+if want calibration; then   # Sec. 4.2.2
+    mkdir -p "$R/calib"
+    step calibration calib bash scripts/run_calibration.sh
 fi
 if want spmm; then   # Fig. 7, Table 6, Sec. 6.3
+    if [ ! -f "$ROOT/configs/$TAG/cobra_calib.conf" ]; then
+        echo "configs/$TAG/cobra_calib.conf is missing: run --only build,calibration, copy"
+        echo "$R/calib/cobra_calib.conf there, then rerun --only build"; exit 1
+    fi
     step cusparse      cobra bash scripts/run_cusparse.sh
     step cobra_spmm    cobra bash scripts/run_spmm.sh
-    step preprocessing cobra bash scripts/run_preprocessing.sh
+    if [ "$TAG" = h100nvl ]; then   # Sec. 6.3 preprocessing cost: H100-only
+        step preprocessing cobra bash scripts/run_preprocessing.sh
+    fi
 fi
 if want baselines; then
     step sspmm       "${DOCKER[@]}" -v "$R/spmm/sspmm:/results" cobra-sspmm

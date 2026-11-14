@@ -2,8 +2,16 @@ cmake_minimum_required(VERSION 3.24 FATAL_ERROR)
 project(cobra_spmm LANGUAGES CUDA CXX)
 
 # H100: 90a (wgmma/TMA kernels need the arch-specific target).
-set(COBRA_ARCH "90a" CACHE STRING "CUDA architecture")
+# A100: 80. Builds the wmma TC kernel (src/tc_wmma.cuh) in place of the wgmma/TMA one;
+# everything else is the same source.
+set(COBRA_ARCH "90a" CACHE STRING "CUDA architecture (90a = H100, 80 = A100)")
 set(CMAKE_CUDA_ARCHITECTURES ${COBRA_ARCH})
+if(COBRA_ARCH MATCHES "^9")
+  set(COBRA_HOPPER ON)
+else()
+  set(COBRA_HOPPER OFF)
+  add_compile_definitions(COBRA_TC_WMMA)
+endif()
 set(CMAKE_CUDA_STANDARD 17)
 set(CMAKE_CXX_STANDARD 17)
 
@@ -40,8 +48,11 @@ add_executable(cobra_tune  cobra_tune.cu)
 # Approximate GPU Louvain reordering: writes Adj_src/Adj_dst/perm.npy.
 add_executable(reorder_native reorder_native.cu)
 
-# Exhaustive search space for the Pareto frontier (Fig. 9).
-add_executable(pareto_sweep pareto_sweep.cu)
+# Exhaustive search space for the Pareto frontier (Fig. 9). H100 only: its kernels are
+# wgmma/TMA, and Fig. 9 is an H100 experiment.
+if(COBRA_HOPPER)
+  add_executable(pareto_sweep pareto_sweep.cu)
+endif()
 
 # Ablations: CSR vs COO/ELL (Sec. 6.6), per-row check of Eq. 2, and the fp32 CSR iteration
 # time used for the preprocessing-cost comparison.

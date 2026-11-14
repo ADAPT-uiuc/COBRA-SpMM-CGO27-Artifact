@@ -206,15 +206,17 @@ block size, skip threshold, column partition, accumulation types) and the time i
 ## 8. Repository structure
 
 ```
-cobra/h100/          COBRA for the H100: kernels, tuner (cobra_tune.cu), calibration
+cobra/               COBRA: kernels, tuner (cobra_tune.cu), calibration
                      (cobra_calibration.cu), GPU Louvain (reorder_native.cu), evaluation
-                     harnesses, cuSPARSE harnesses, the Pareto sweep and the ablation binaries
+                     harnesses, cuSPARSE harnesses, the Pareto sweep and the ablation binaries.
+                     One source tree for both GPUs: COBRA_ARCH=90a (H100) builds the wgmma/TMA
+                     TC kernel, COBRA_ARCH=80 (A100) the wmma kernel in src/tc_wmma.cuh
 gala/                the subset of GALA used for Section 6.4, with COBRA's kernels
 baselines/           SSpMM, FlashSparse, SparseTIR and TC-GNN: Dockerfile pinned to an
                      upstream commit, patches, harness, conversion to the shared schema
 docker/              cobra.Dockerfile, cobra-gala.Dockerfile
-configs/h100nvl/     the calibration file the H100 results use
-expected/h100nvl/    reference tuner curves and tuned points from our H100 NVL
+configs/<gpu>/       the calibration file each GPU's results use (h100nvl, a100)
+expected/<gpu>/      reference tuner curves and tuned points from our H100 NVL and A100
 scripts/             run_*.sh (one per experiment), run_all.sh, make_paper.sh, helpers
 scripts/paper/       one generator per figure or table
 ```

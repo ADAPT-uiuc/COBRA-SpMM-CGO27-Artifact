@@ -432,6 +432,7 @@ __device__ __forceinline__ void wgmma_m64n256k16(uint32_t d[16][4], floatX* sA, 
 }
 #endif    
 
+#ifndef COBRA_TC_WMMA  // H100 (sm_90a): wgmma + TMA
 template <int BM, int BN, int BK>
 struct SMem {
     alignas(128) floatX A[2][BM*BK];
@@ -636,6 +637,9 @@ __host__ static inline CUtensorMap make_tensorMap(floatX* src, int blocks_height
 }
 
 CUtensorMap *d_tma_map_A = 0; CUtensorMap *d_tma_map_B = 0;
+#else
+#include "src/tc_wmma.cuh"  // A100 (sm_80) TC kernel
+#endif  // COBRA_TC_WMMA
 
 int main(int argc, char **argv) {
     std::string filename;
@@ -662,9 +666,9 @@ int main(int argc, char **argv) {
 
     const int M = adj.nrows(), N = 256, K = adj.nrows();
 
-    constexpr int BM = 64, BN = 256, BK = 64;
+    constexpr int BM = 128, BN = 256, BK = 64;
     constexpr int WGMMA_M = 64, WGMMA_N = 256, WGMMA_K = 16;
-    constexpr int NUM_THREADS = 128;
+    constexpr int NUM_THREADS = 128 * 2;
     constexpr int SKIP_IN_BLOCK = BM;
 
     int test_iterations = num_iters;
@@ -822,6 +826,7 @@ int main(int argc, char **argv) {
     // before the timed loop) also guarantees the HtoD copy of the map is
     // complete before any kernel launch on stream2 reads it -- removing the
     // cross-stream race the per-iteration construction was exposed to.
+#ifndef COBRA_TC_WMMA
     if (numDenseBlocks > 0){
         d_tma_map_A = allocate_tensorMap<BM, BK>(dATC, numDenseBlocks, 1);
         d_tma_map_B = allocate_tensorMap<BN, BK>(dBT, N/BN, NUMK4BL/BK);
@@ -831,6 +836,7 @@ int main(int argc, char **argv) {
         cudaCheck(cudaFuncSetAttribute(kernel,
             cudaFuncAttributeMaxDynamicSharedMemorySize, sMemSize));
     }
+#endif
     cudaCheck(cudaDeviceSynchronize());
     cudaCheck(cudaGetLastError());
 
@@ -861,11 +867,18 @@ int main(int argc, char **argv) {
 
             // Tensor maps (d_tma_map_A / d_tma_map_B) were built once before
             // the loop. Just launch the kernel with the device pointers.
+#ifndef COBRA_TC_WMMA
             auto* kernel = tc<BM, BN, BK, WGMMA_M, WGMMA_N, WGMMA_K, NUM_THREADS>;
             constexpr size_t sMemSize = sizeof(SMem<BM, BN, BK>);
+#endif
 
+#ifdef COBRA_TC_WMMA
+            tc_wmma<BM, BN, BK><<<numDenseGroups, tc_wmma_threads(BN), 0, stream2>>>(
+                dCT, dATC, dBT, compRowsPad, NUMK4BL, xCoords, yCoords, tcOffsets);
+#else
             kernel<<<numDenseGroups, NUM_THREADS, sMemSize, stream2>>>(dCT,
                 d_tma_map_A, d_tma_map_B, compRowsPad, N, compCols, xCoords, yCoords, tcOffsets);
+#endif
         }
 
         cudaStreamCreate(&stream1);
@@ -1049,8 +1062,8 @@ int main(int argc, char **argv) {
         }
     }
 
-    std::cout << "," << calc_mean(times_arr) << "," << calc_std(times_arr) << std::endl;
     // std::cout << "," << calc_mean(times_arr) << "," << calc_std(times_arr) << std::endl;
+    std::cout << "," << calc_mean(times_arr) << "," << calc_std(times_arr) << std::endl;
 
     // Cleanup
     cudaEventDestroy(start);

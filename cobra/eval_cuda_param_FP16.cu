@@ -5,6 +5,7 @@
 #include "src/utils/verify.h"
 #include "src/kernels.cu"
 #include "src/tc_merge_f32.cuh"
+#include "src/kernels_coo_ell.cuh"
 #include "src/utils/preprocessing.h"
 #include "src/utils/preprocessing_gpu.cuh"
 
@@ -472,6 +473,7 @@ __device__ __forceinline__ void wgmma_m64n256k16(float d[16][8], floatX* sA, flo
 }
 #endif    
 
+#ifndef COBRA_TC_WMMA  // H100 (sm_90a): wgmma + TMA
 template <int BM, int BN, int BK>
 struct SMem {
     alignas(128) floatX A[2][BM*BK];
@@ -683,6 +685,9 @@ __host__ static inline CUtensorMap make_tensorMap(floatX* src, int blocks_height
 }
 
 CUtensorMap *d_tma_map_A = 0; CUtensorMap *d_tma_map_B = 0;
+#else
+#include "src/tc_wmma.cuh"  // A100 (sm_80) TC kernel
+#endif  // COBRA_TC_WMMA
 
 int main(int argc, char **argv) {
     std::string filename;
@@ -706,15 +711,20 @@ int main(int argc, char **argv) {
     int block_skip = stoi(string(argv[6]));
     
     readSM_npy32<SM>(filename, &adj);
-    // COBRA_REPORT_MEM=1: report the device memory this run holds (appendix memory figure).
-    size_t memFree0 = 0, memTotal = 0;
-    if (getenv("COBRA_REPORT_MEM")) { cudaFree(0); cudaMemGetInfo(&memFree0, &memTotal); }
 
     const int M = adj.nrows(), N = 256, K = adj.nrows();
 
-    constexpr int BM = 64, BN = 256, BK = 64;
+    // COBRA_REPORT_MEM=1: report the device memory this run holds (appendix memory figure).
+    size_t memFree0 = 0, memTotal = 0;
+    if (getenv("COBRA_REPORT_MEM")) { cudaFree(0); cudaMemGetInfo(&memFree0, &memTotal); }
+    // cudaCheck(cudaDeviceSynchronize());
+    // std::cout << "Initial Memory Usage: " << std::endl;
+    // printMemoryUsage();
+    // cudaCheck(cudaDeviceSynchronize());
+
+    constexpr int BM = 128, BN = 256, BK = 64;
     constexpr int WGMMA_M = 64, WGMMA_N = 256, WGMMA_K = 16;
-    constexpr int NUM_THREADS = 128;
+    constexpr int NUM_THREADS = 128 * 2;
     constexpr int SKIP_IN_BLOCK = BM;
 
     int test_iterations = num_iters;
@@ -809,9 +819,6 @@ int main(int argc, char **argv) {
 
 
     cudaCheck(cudaDeviceSynchronize());
-    // std::cout << "Initial Memory Usage: " << std::endl;
-    // printMemoryUsage();
-    // cudaCheck(cudaDeviceSynchronize());
 
     dCols = fmt.cols; dOffsets = fmt.offsets; dA32 = fmt.vals; dATC32 = fmt.tcVals;
     mapRowsD = fmt.revMap; mapColsD = fmt.revMap;
@@ -822,6 +829,25 @@ int main(int argc, char **argv) {
     // Dense tiles
     int numDenseBlocks = fmt.nblocks;
     int numDenseGroups = fmt.ngroups;
+
+    // std::cout << "Original Graph, nodes: " << adj.nrows() << ", edges: " << adj.nvals() << std::endl; 
+    // std::cout << "Sparse Graph, nodes: " << M << ", edges: " << nsvals << std::endl; 
+    // std::cout << "Printing blocks: num: " << blocksDense->ngroups() << " " << numDenseBlocks << " nnzs: " << (adj.nvals() - nsvals) <<  std::endl;
+    // std::cout << "x-Size: " << blocksDense->xSize() << ", y-Size: " << blocksDense->ySize() << std::endl;
+    // float tcDensity = static_cast<float>(adj.nvals() - nsvals) / (numDenseBlocks * BM * BK);
+    // std::cout << "density: " << (tcDensity) << std::endl;
+    {
+      long tc_edges = (long)adj.nvals() - (long)nsvals;
+      double tcDensity = (double)tc_edges / ((double)numDenseBlocks * BM * BK + 1e-9);
+      double tcFrac = (double)tc_edges / ((double)adj.nvals() + 1e-9);
+      // extra columns: total_edges,tc_edges,num_blocks,tcDensity,tcFrac
+      // Disabled for the standard cobra_eval.csv (clean graph,preci,algo,pre,err,time,std).
+      // Re-enable this print for the extra-columns evaluation.
+      // std::cout << adj.nvals() << "," << tc_edges << "," << numDenseBlocks << ","
+      //           << tcDensity << "," << tcFrac << ",";
+      (void)tc_edges; (void)tcDensity; (void)tcFrac;
+    }
+
 
     cudaMemcpy(dB32, hB, K*N*sizeof(float), cudaMemcpyHostToDevice);
     cudaMemcpy(dC32, hC, M*N*sizeof(float), cudaMemcpyHostToDevice);
@@ -882,6 +908,7 @@ int main(int argc, char **argv) {
     // before the timed loop) also guarantees the HtoD copy of the map is
     // complete before any kernel launch on stream2 reads it -- removing the
     // cross-stream race the per-iteration construction was exposed to.
+#ifndef COBRA_TC_WMMA
     if (numDenseBlocks > 0){
         d_tma_map_A = allocate_tensorMap<BM, BK>(dATC, numDenseBlocks, 1);
         d_tma_map_B = allocate_tensorMap<BN, BK>(dBT, N/BN, NUMK4BL/BK);
@@ -891,6 +918,7 @@ int main(int argc, char **argv) {
         cudaCheck(cudaFuncSetAttribute(kernel,
             cudaFuncAttributeMaxDynamicSharedMemorySize, sMemSize));
     }
+#endif
     cudaCheck(cudaDeviceSynchronize());
     cudaCheck(cudaGetLastError());
 
@@ -921,11 +949,18 @@ int main(int argc, char **argv) {
 
             // Tensor maps (d_tma_map_A / d_tma_map_B) were built once before
             // the loop. Just launch the kernel with the device pointers.
+#ifndef COBRA_TC_WMMA
             auto* kernel = tc<BM, BN, BK, WGMMA_M, WGMMA_N, WGMMA_K, NUM_THREADS>;
             constexpr size_t sMemSize = sizeof(SMem<BM, BN, BK>);
+#endif
 
+#ifdef COBRA_TC_WMMA
+            tc_wmma<BM, BN, BK><<<numDenseGroups, tc_wmma_threads(BN), 0, stream2>>>(
+                dCT, dATC, dBT, compRowsPad, NUMK4BL, xCoords, yCoords, tcOffsets);
+#else
             kernel<<<numDenseGroups, NUM_THREADS, sMemSize, stream2>>>(dCT,
                 d_tma_map_A, d_tma_map_B, compRowsPad, N, compCols, xCoords, yCoords, tcOffsets);
+#endif
         }
 
         cudaStreamCreate(&stream1);
@@ -1106,6 +1141,11 @@ int main(int argc, char **argv) {
             tested = true;
             std::cout << std::sqrt(error_sqr/(M*N));
 
+            // cudaCheck(cudaDeviceSynchronize());
+            // std::cout << "Memory Usage: " << std::endl;
+            // printMemoryUsage();
+            cudaCheck(cudaDeviceSynchronize());
+
         }
     }
 
@@ -1115,6 +1155,159 @@ int main(int argc, char **argv) {
     }
     std::cout << "," << calc_mean(times_arr) << "," << calc_std(times_arr) << std::endl;
     // std::cout << "," << calc_mean(times_arr) << "," << calc_std(times_arr) << std::endl;
+
+    // ---- COBRA_PROFILE_STREAMS: isolate the TC-stream vs CSR-residue-stream
+    // costs so we can tell which is the critical path (overall ~ max of the two,
+    // as they run concurrently). Written to stderr so the stdout CSV is intact.
+    if (getenv("COBRA_PROFILE_STREAMS")) {
+        // This profiling path builds COO and ELL copies on the host, so bring the
+        // formatted residue back from the device first.
+        std::vector<int> hOffsetsV((size_t)segments * (M + 1)), hColsV((size_t)nsvals);
+        std::vector<float> hValsV((size_t)nsvals);
+        cudaMemcpy(hOffsetsV.data(), dOffsets, hOffsetsV.size() * sizeof(int), cudaMemcpyDeviceToHost);
+        cudaMemcpy(hColsV.data(), dCols, hColsV.size() * sizeof(int), cudaMemcpyDeviceToHost);
+        cudaMemcpy(hValsV.data(), dA32, hValsV.size() * sizeof(float), cudaMemcpyDeviceToHost);
+        int *total_offsets = hOffsetsV.data(), *total_cols = hColsV.data();
+        float *total_vals = hValsV.data();
+        int reps = 50, warm = 5;
+        cudaEvent_t es, ee; cudaEventCreate(&es); cudaEventCreate(&ee);
+        std::vector<float> tct, rest;
+        if (numDenseBlocks > 0) {
+#ifndef COBRA_TC_WMMA
+            auto* kernel = tc<BM, BN, BK, WGMMA_M, WGMMA_N, WGMMA_K, NUM_THREADS>;
+            constexpr size_t sMemSize = sizeof(SMem<BM, BN, BK>);
+#endif
+            for (int r = 0; r < reps + warm; r++) {
+                cudaEventRecord(es);
+#ifdef COBRA_TC_WMMA
+                tc_wmma<BM, BN, BK><<<numDenseGroups, tc_wmma_threads(BN), 0, 0>>>(
+                    dCT, dATC, dBT, compRowsPad, NUMK4BL, xCoords, yCoords, tcOffsets);
+#else
+                kernel<<<numDenseGroups, NUM_THREADS, sMemSize>>>(dCT,
+                    d_tma_map_A, d_tma_map_B, compRowsPad, N, compCols,
+                    xCoords, yCoords, tcOffsets);
+#endif
+                cudaEventRecord(ee); cudaEventSynchronize(ee);
+                float ms; cudaEventElapsedTime(&ms, es, ee);
+                if (r >= warm) tct.push_back(ms);
+            }
+        }
+        for (int r = 0; r < reps + warm; r++) {
+            cudaEventRecord(es);
+            for (int i = 0; i < segments; i++) {
+                int start_vals = total_bounds[i * 2];
+                dim3 g(((int)(nrows - 1) / 8) + 1, (int)N / 256), b(32, 8);
+                if (degree_threshold > 2048)
+                    default_function_kernel256_fp16_vld_local<<<g, b>>>(
+                        dC, &dOffsets[i * (nrows + 1)], &dA[start_vals], dB,
+                        &dCols[start_vals], nrows, N);
+                else
+                    default_function_kernel256_fp16_vld_dyn<<<g, b>>>(
+                        dC, &dOffsets[i * (nrows + 1)], &dA[start_vals], dB,
+                        &dCols[start_vals], nrows, N, degree_threshold);
+            }
+            cudaEventRecord(ee); cudaEventSynchronize(ee);
+            float ms; cudaEventElapsedTime(&ms, es, ee);
+            if (r >= warm) rest.push_back(ms);
+        }
+        double tc_ms = tct.empty() ? 0.0 : calc_mean(tct);
+        double res_ms = calc_mean(rest);
+
+        // ---- Same residue, swapped format: COO and ELL (per segment) ----
+        // COO reuses the residue values (dA) and column ids (dCols); only a
+        // per-nonzero row index array is new.
+        int *dResRows;
+        cudaCheck(cudaMalloc(&dResRows, (size_t)nsvals * sizeof(int)));
+        {
+            std::vector<int> hR((size_t)nsvals);
+            for (int sg = 0; sg < segments; sg++) {
+                int base = total_bounds[sg * 2];
+                int *segoff = &total_offsets[sg * (nrows + 1)];
+                for (int r = 0; r < nrows; r++)
+                    for (int k = segoff[r]; k < segoff[r + 1]; k++) hR[base + k] = r;
+            }
+            cudaMemcpy(dResRows, hR.data(), (size_t)nsvals * sizeof(int),
+                       cudaMemcpyHostToDevice);
+        }
+        std::vector<float> coot;
+        for (int r = 0; r < reps + warm; r++) {
+            cudaEventRecord(es);
+            for (int i = 0; i < segments; i++) {
+                int base = total_bounds[i * 2];
+                long long segnnz = total_offsets[i * (nrows + 1) + nrows];
+                dim3 g((unsigned)(((segnnz - 1) / 8) + 1), (int)N / 256), b(32, 8);
+                coo_kernel256_fp16_vld<<<g, b>>>(
+                    dC, &dResRows[base], &dCols[base], &dA[base], dB, segnnz, N);
+            }
+            cudaEventRecord(ee); cudaEventSynchronize(ee);
+            float ms; cudaEventElapsedTime(&ms, es, ee);
+            if (r >= warm) coot.push_back(ms);
+        }
+        double coo_ms = calc_mean(coot);
+
+        // ELL per segment (column-major, zero-padded to that segment's max row
+        // length). Guard against padding blowup.
+        double ell_ms = -1.0; double ellGB = 0.0; int ellMax = 0;
+        std::vector<int*> dEllC(segments, nullptr);
+        std::vector<__half*> dEllV(segments, nullptr);
+        std::vector<int> segMaxrl(segments, 0);
+        double ellBytes = 0.0;
+        for (int sg = 0; sg < segments; sg++) {
+            int *segoff = &total_offsets[sg * (nrows + 1)];
+            int mrl = 0;
+            for (int r = 0; r < nrows; r++) mrl = std::max(mrl, segoff[r + 1] - segoff[r]);
+            segMaxrl[sg] = mrl; ellMax = std::max(ellMax, mrl);
+            ellBytes += (double)mrl * nrows * (sizeof(int) + sizeof(__half));
+        }
+        ellGB = ellBytes / 1e9;
+        if (ellGB <= 40.0) {
+            for (int sg = 0; sg < segments; sg++) {
+                int base = total_bounds[sg * 2];
+                int *segoff = &total_offsets[sg * (nrows + 1)];
+                int mrl = segMaxrl[sg];
+                std::vector<int> hC2((size_t)mrl * nrows, -1);   // -1 = early-exit sentinel
+                std::vector<__half> hV2((size_t)mrl * nrows, __float2half(0.0f));
+                for (int r = 0; r < nrows; r++) {
+                    int len = segoff[r + 1] - segoff[r];
+                    for (int k = 0; k < len; k++) {
+                        size_t slot = (size_t)r * mrl + k;   // row-major (optimal)
+                        hC2[slot] = total_cols[base + segoff[r] + k];
+                        hV2[slot] = __float2half(total_vals[base + segoff[r] + k]);
+                    }
+                }
+                cudaCheck(cudaMalloc(&dEllC[sg], (size_t)mrl * nrows * sizeof(int)));
+                cudaCheck(cudaMalloc(&dEllV[sg], (size_t)mrl * nrows * sizeof(__half)));
+                cudaMemcpy(dEllC[sg], hC2.data(), (size_t)mrl * nrows * sizeof(int), cudaMemcpyHostToDevice);
+                cudaMemcpy(dEllV[sg], hV2.data(), (size_t)mrl * nrows * sizeof(__half), cudaMemcpyHostToDevice);
+            }
+            std::vector<float> ellt;
+            for (int r = 0; r < reps + warm; r++) {
+                cudaEventRecord(es);
+                for (int sg = 0; sg < segments; sg++) {
+                    dim3 g(((int)(nrows - 1) / 8) + 1, (int)N / 256), b(32, 8);
+                    ell_kernel256_fp16_vld_rm<<<g, b>>>(
+                        dC, dEllC[sg], dEllV[sg], dB, nrows, segMaxrl[sg], N);
+                }
+                cudaEventRecord(ee); cudaEventSynchronize(ee);
+                float ms; cudaEventElapsedTime(&ms, es, ee);
+                if (r >= warm) ellt.push_back(ms);
+            }
+            ell_ms = calc_mean(ellt);
+        }
+
+        std::cerr << "\n[profile] denseBlocks=" << numDenseBlocks
+                  << " segments=" << segments << " residue_nnz=" << nsvals
+                  << " degThr=" << degree_threshold << "\n"
+                  << "[profile] TC-only stream          : " << tc_ms << " ms\n"
+                  << "[profile] residue CSR             : " << res_ms << " ms   -> overall max(TC,res) = " << std::max(tc_ms, res_ms) << " ms\n"
+                  << "[profile] residue COO             : " << coo_ms << " ms   -> overall max(TC,res) = " << std::max(tc_ms, coo_ms) << " ms\n";
+        if (ell_ms >= 0)
+            std::cerr << "[profile] residue ELL (maxrl=" << ellMax << ", " << ellGB << "GB) : " << ell_ms << " ms   -> overall max(TC,res) = " << std::max(tc_ms, ell_ms) << " ms\n";
+        else
+            std::cerr << "[profile] residue ELL (maxrl=" << ellMax << ", " << ellGB << "GB) : SKIPPED (padding blowup)\n";
+        cudaFree(dResRows);
+        for (int sg = 0; sg < segments; sg++) { if (dEllC[sg]) cudaFree(dEllC[sg]); if (dEllV[sg]) cudaFree(dEllV[sg]); }
+    }
 
     // Cleanup
     cudaEventDestroy(start);

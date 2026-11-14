@@ -9,8 +9,8 @@
 #include "src/utils/preprocessing_gpu.cuh"
 
 // #define TFLOAT32;
-#define BFLOAT16;
-// #define PFLOAT16;
+// #define BFLOAT16;
+#define PFLOAT16;
 
 #if defined(TFLOAT32)
 typedef float floatX;
@@ -472,6 +472,7 @@ __device__ __forceinline__ void wgmma_m64n256k16(float d[16][8], floatX* sA, flo
 }
 #endif    
 
+#ifndef COBRA_TC_WMMA  // H100 (sm_90a): wgmma + TMA
 template <int BM, int BN, int BK>
 struct SMem {
     alignas(128) floatX A[2][BM*BK];
@@ -683,6 +684,9 @@ __host__ static inline CUtensorMap make_tensorMap(floatX* src, int blocks_height
 }
 
 CUtensorMap *d_tma_map_A = 0; CUtensorMap *d_tma_map_B = 0;
+#else
+#include "src/tc_wmma.cuh"  // A100 (sm_80) TC kernel
+#endif  // COBRA_TC_WMMA
 
 int main(int argc, char **argv) {
     std::string filename;
@@ -706,6 +710,9 @@ int main(int argc, char **argv) {
     int block_skip = stoi(string(argv[6]));
     
     readSM_npy32<SM>(filename, &adj);
+    // COBRA_REPORT_MEM=1: report the device memory this run holds (appendix memory figure).
+    size_t memFree0 = 0, memTotal = 0;
+    if (getenv("COBRA_REPORT_MEM")) { cudaFree(0); cudaMemGetInfo(&memFree0, &memTotal); }
 
     const int M = adj.nrows(), N = 256, K = adj.nrows();
 
@@ -853,6 +860,15 @@ int main(int argc, char **argv) {
     f32_to_fp16_kernel<<<(K*N+255)/256, 256>>>(dB32, dB, K*N);
     f32_to_fp16_kernel<<<(M*N+255)/256, 256>>>(dC32, dC, M*N);  
 #endif    
+
+    // COBRA_REPORT_MEM: drop the harness's fp32 staging (the uploaded input CSR, the
+    // formatter's fp32 output, fp32 B and C) so the report counts what the SpMM itself uses.
+    if (getenv("COBRA_REPORT_MEM")) {
+        cudaCheck(cudaDeviceSynchronize());
+        cudaFree(dB32); cudaFree(dC32); cudaFree(fmt.tcVals);
+        cudaFree(fmt.vals);                       // dVals0 itself when the CSR is the input
+        if (!fmt.csrIsInput) { cudaFree(dOff0); cudaFree(dIds0); cudaFree(dVals0); }
+    }
     // TODO need to change this if you're going for some other N value
     if (compCols > 0){
         transpose_map<<<compCols, 256>>>(dB, dBT, compCols, N, NUMK4BL, mapColsD);
@@ -870,6 +886,7 @@ int main(int argc, char **argv) {
     // before the timed loop) also guarantees the HtoD copy of the map is
     // complete before any kernel launch on stream2 reads it -- removing the
     // cross-stream race the per-iteration construction was exposed to.
+#ifndef COBRA_TC_WMMA
     if (numDenseBlocks > 0){
         d_tma_map_A = allocate_tensorMap<BM, BK>(dATC, numDenseBlocks, 1);
         d_tma_map_B = allocate_tensorMap<BN, BK>(dBT, N/BN, NUMK4BL/BK);
@@ -879,6 +896,7 @@ int main(int argc, char **argv) {
         cudaCheck(cudaFuncSetAttribute(kernel,
             cudaFuncAttributeMaxDynamicSharedMemorySize, sMemSize));
     }
+#endif
     cudaCheck(cudaDeviceSynchronize());
     cudaCheck(cudaGetLastError());
 
@@ -909,11 +927,18 @@ int main(int argc, char **argv) {
 
             // Tensor maps (d_tma_map_A / d_tma_map_B) were built once before
             // the loop. Just launch the kernel with the device pointers.
+#ifndef COBRA_TC_WMMA
             auto* kernel = tc<BM, BN, BK, WGMMA_M, WGMMA_N, WGMMA_K, NUM_THREADS>;
             constexpr size_t sMemSize = sizeof(SMem<BM, BN, BK>);
+#endif
 
+#ifdef COBRA_TC_WMMA
+            tc_wmma<BM, BN, BK><<<numDenseGroups, tc_wmma_threads(BN), 0, stream2>>>(
+                dCT, dATC, dBT, compRowsPad, NUMK4BL, xCoords, yCoords, tcOffsets);
+#else
             kernel<<<numDenseGroups, NUM_THREADS, sMemSize, stream2>>>(dCT,
                 d_tma_map_A, d_tma_map_B, compRowsPad, N, compCols, xCoords, yCoords, tcOffsets);
+#endif
         }
 
         cudaStreamCreate(&stream1);
@@ -974,12 +999,12 @@ int main(int argc, char **argv) {
                 if (N / 256){
                     dim3 gridDim_rem(((int)(nrows - 1) / 8) + 1, (int)N / 256);
                     dim3 blockDim_rem(32, 8);
-                    default_function_kernel256_fp16_vld_local<<<gridDim_rem, blockDim_rem>>>(
+                    default_function_kernel256_fp16_vld_local<<<gridDim_rem, blockDim_rem, 0, stream1>>>(
                         dC, &dOffsets[i1 * (nrows + 1)], &dA[start_vals], dB, &dCols[start_vals], nrows, N); 
                 } else if (N / 64){
                     dim3 gridDim_rem(((int)(nrows - 1) / 8) + 1, (int)N / 64);
                     dim3 blockDim_rem(32, 8);
-                    default_function_kernel64_fp16_vld<<<gridDim_rem, blockDim_rem>>>(
+                    default_function_kernel64_fp16_vld<<<gridDim_rem, blockDim_rem, 0, stream1>>>(
                         dC, &dOffsets[i1 * (nrows + 1)], &dA[start_vals], dB, &dCols[start_vals], nrows, N); 
                 } else {
                     std::cout << "Not supported" << std::endl;
@@ -993,12 +1018,12 @@ int main(int argc, char **argv) {
                 if (N / 256){
                     dim3 gridDim_rem(((int)(nrows - 1) / 8) + 1, (int)N / 256);
                     dim3 blockDim_rem(32, 8);
-                    default_function_kernel256_fp16_vld_dyn<<<gridDim_rem, blockDim_rem>>>(
+                    default_function_kernel256_fp16_vld_dyn<<<gridDim_rem, blockDim_rem, 0, stream1>>>(
                         dC, &dOffsets[i1 * (nrows + 1)], &dA[start_vals], dB, &dCols[start_vals], nrows, N, degree_threshold); 
                 } else if (N / 64){
                     dim3 gridDim_rem(((int)(nrows - 1) / 8) + 1, (int)N / 64);
                     dim3 blockDim_rem(32, 8);
-                    default_function_kernel64_fp16_vld<<<gridDim_rem, blockDim_rem>>>(
+                    default_function_kernel64_fp16_vld<<<gridDim_rem, blockDim_rem, 0, stream1>>>(
                         dC, &dOffsets[i1 * (nrows + 1)], &dA[start_vals], dB, &dCols[start_vals], nrows, N); 
                 } else {
                     std::cout << "Not supported" << std::endl;
@@ -1097,7 +1122,12 @@ int main(int argc, char **argv) {
         }
     }
 
+    if (getenv("COBRA_REPORT_MEM")) {
+        size_t memFree1 = 0; cudaDeviceSynchronize(); cudaMemGetInfo(&memFree1, &memTotal);
+        fprintf(stderr, "mem_bytes=%zu\n", memFree0 - memFree1);
+    }
     std::cout << "," << calc_mean(times_arr) << "," << calc_std(times_arr) << std::endl;
+    // std::cout << "," << calc_mean(times_arr) << "," << calc_std(times_arr) << std::endl;
 
     // Cleanup
     cudaEventDestroy(start);

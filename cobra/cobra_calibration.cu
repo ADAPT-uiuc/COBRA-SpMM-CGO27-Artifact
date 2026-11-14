@@ -515,6 +515,7 @@ __device__ __forceinline__ void wgmma_m64n256k16(float d[16][8], floatX* sA, flo
 }
 #endif    
 
+#ifndef COBRA_TC_WMMA  // H100 (sm_90a): wgmma + TMA
 template <int BM, int BN, int BK>
 struct SMem {
     alignas(128) floatX A[2][BM*BK];
@@ -726,6 +727,9 @@ __host__ static inline CUtensorMap make_tensorMap(floatX* src, int blocks_height
 }
 
 CUtensorMap *d_tma_map_A = 0; CUtensorMap *d_tma_map_B = 0;
+#else
+#include "src/tc_wmma.cuh"  // A100 (sm_80) TC kernel, the one the eval binaries use
+#endif  // COBRA_TC_WMMA
 
 // ======================== END verbatim TC kernel ==========================
 
@@ -791,34 +795,51 @@ static double timeTC(int M_blocks, int K_blocks, int N, int reps, int warmup) {
     cudaCheck(cudaMemcpy(tcOffsets, hoff.data(), (ngroups + 1) * sizeof(int), cudaMemcpyHostToDevice));
     cudaCheck(cudaDeviceSynchronize());
 
+#ifdef COBRA_TC_WMMA
+    // A100: the wmma kernel of the eval binaries, writing an fp32 dCT as the
+    // fp32-accumulator binaries do (e_cobra_FP16 / _BF16).
+    float *dCTf;
+    cudaCheck(cudaMalloc(&dCTf, (long long)compRows * N * sizeof(float)));
+    cudaCheck(cudaMemset(dCTf, 0, (long long)compRows * N * sizeof(float)));
+    auto launch = [&]() {
+        tc_wmma<BM, BN, BK><<<ngroups, tc_wmma_threads(BN)>>>(
+            dCTf, dATC, dBT, compRows, compCols, xCoords, yCoords, tcOffsets);
+    };
+#else
     d_tma_map_A = allocate_tensorMap<BM, BK>(dATC, (int)nblocks, 1);
     d_tma_map_B = allocate_tensorMap<BN, BK>(dBT, N / BN, compCols / BK);
 
     auto *kernel = tc<BM, BN, BK, WGMMA_M, WGMMA_N, WGMMA_K, NUM_THREADS>;
     constexpr size_t sMemSize = sizeof(SMem<BM, BN, BK>);
     cudaCheck(cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, sMemSize));
+    auto launch = [&]() {
+        kernel<<<ngroups, NUM_THREADS, sMemSize>>>(dCT, d_tma_map_A, d_tma_map_B,
+                                                   compRows, N, compCols, xCoords, yCoords, tcOffsets);
+    };
+#endif
     cudaCheck(cudaDeviceSynchronize());
 
     cudaEvent_t s, e;
     cudaEventCreate(&s);
     cudaEventCreate(&e);
-    for (int i = 0; i < warmup; i++)
-        kernel<<<ngroups, NUM_THREADS, sMemSize>>>(dCT, d_tma_map_A, d_tma_map_B,
-                                                   compRows, N, compCols, xCoords, yCoords, tcOffsets);
+    for (int i = 0; i < warmup; i++) launch();
     cudaCheck(cudaDeviceSynchronize());
     cudaEventRecord(s);
-    for (int i = 0; i < reps; i++)
-        kernel<<<ngroups, NUM_THREADS, sMemSize>>>(dCT, d_tma_map_A, d_tma_map_B,
-                                                   compRows, N, compCols, xCoords, yCoords, tcOffsets);
+    for (int i = 0; i < reps; i++) launch();
     cudaEventRecord(e);
     cudaEventSynchronize(e);
+    cudaCheck(cudaGetLastError());
     float ms = 0;
     cudaEventElapsedTime(&ms, s, e);
 
     cudaFree(dATC); cudaFree(dBT); cudaFree(dCT);
     cudaFree(xCoords); cudaFree(yCoords); cudaFree(tcOffsets);
+#ifdef COBRA_TC_WMMA
+    cudaFree(dCTf);
+#else
     cudaFree(d_tma_map_A); cudaFree(d_tma_map_B);
     d_tma_map_A = d_tma_map_B = 0;
+#endif
     cudaEventDestroy(s); cudaEventDestroy(e);
     return ms / reps;
 }

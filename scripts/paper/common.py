@@ -46,8 +46,15 @@ def _index(rows, algo=None):
     return out
 
 
-def load_spmm(res_dir):
-    """All SpMM results of one GPU.
+# Baseline points the paper leaves out (Sec. 6.3, "anomalously high runtimes"):
+# {(gpu, baseline): {(graph, preci), ...}}. On the A100, cuSPARSE ALG2 bf16 takes about
+# 1.1-1.4 s per iteration on Reddit and Myciel17 (every iteration, not a single stall; ALG3
+# takes 23 ms), so Fig. 7 (26) and (29) and Table 6 omit those two points.
+OMITTED = {('A100', 'CuSparse-A2'): {('Reddit', 'bf16'), ('Myciel17', 'bf16')}}
+
+
+def load_spmm(res_dir, gpu=None):
+    """All SpMM results of one GPU (gpu = 'H100' or 'A100' applies OMITTED).
 
     Returns {'cobra': {(graph, preci): {'high'|'bal'|'low': (time, rmse)}},
              'baselines': {name: {(graph, preci): (time, rmse)}}}; a system whose CSV is
@@ -79,6 +86,11 @@ def load_spmm(res_dir):
         rows = read_csv(os.path.join(spmm, path))
         if rows is not None:
             base[name] = _index(rows, algo)
+    for (g, name), pts in OMITTED.items():
+        if g == gpu and name in base:
+            for k in pts:
+                if base[name].pop(k, None) is not None:
+                    print(f"  {gpu}: omitting {name} {k[0]} {k[1]} (as in the paper)")
     return {'cobra': cobra, 'baselines': base}
 
 

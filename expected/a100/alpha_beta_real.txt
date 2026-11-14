@@ -1,0 +1,32 @@
+# cobra_calib --delta 0.25 --datasets <the 8 original graphs> on the A100 80GB PCIe: the source of alpha and beta.
+device: NVIDIA A100 80GB PCIe (sm_80)
+precision: fp16
+----------------------------------------------------------------
+[delta] overridden to 0.25  (1/4); skipping synthetic measurement.
+        (the single-size synthetic sweep under-estimates TC benefit on large matrices)
+[gamma] CSR-only: 0.074752 ms, dual overhead: 0.262979 ms -> gamma ~ 56.2884 TC-nnz/row
+[alpha/beta] measuring real partition benefit
+  dataset                 avgDeg   ncols   noPart(ms)  bestPart(ms)  bestBeta  win
+  PubmedGraphDataset          5.5    19717      0.0366       0.0366        1    no
+  mycielskian17            1020.8    98303     17.1206      17.1206        1    no
+  ogbn-arxiv                  7.9   169343      0.3229       0.3229        1    no
+  RedditDataset             493.0   232965     17.0600      14.0719        8    YES
+  com-Amazon                  6.5   334863      0.9400       0.9400        1    no
+  packing-500x100x100-b050     17.3  2145852      3.4358       3.4358        1    no
+  ogbn-products              51.5  2449029     41.0926      40.6162        4    no
+  com-LiveJournal            18.3  3997962     17.6758      17.6758        1    no
+[alpha/beta] beneficiaries minDeg=492.988, non-benef maxDeg=1020.76 -> alpha=443.689, beta=8 (best for strongest beneficiary, avgDeg=492.988)
+----------------------------------------------------------------
+delta = 0.25  (1/4)
+gamma = 56.2884
+reuse_cutoff = 0.681126
+alpha = 443.689
+beta  = 8
+partition_tile = 65536  (L2 40MB / (N=256 * 2B))
+wrote /s/calib/real.conf
+----------------------------------------------------------------
+calibration time (s): 65.2928
+  delta stage (s)   : 1.04308e-05
+  gamma stage (s)   : 0.113812
+  alpha/beta (s)    : 65.179
+  rho stage (s)     : 2.79397e-08

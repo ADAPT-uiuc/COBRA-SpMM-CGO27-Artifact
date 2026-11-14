@@ -121,10 +121,10 @@ def main():
     os.makedirs(a.out, exist_ok=True)
 
     seen = set()
-    for res, suffix in [(a.h100, ''), (a.a100, '_a100')]:
+    for res, suffix, gpu in [(a.h100, '', 'H100'), (a.a100, '_a100', 'A100')]:
         if not res:
             continue
-        d = load_spmm(res)
+        d = load_spmm(res, gpu)
         for prec in ('fp16', 'bf16'):
             for g in FIG_GRAPHS:
                 cobra = d['cobra'].get((g, prec))

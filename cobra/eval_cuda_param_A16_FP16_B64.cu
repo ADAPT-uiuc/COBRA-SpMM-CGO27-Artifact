@@ -4,8 +4,6 @@
 #include "src/utils/tiling.h"
 #include "src/utils/verify.h"
 #include "src/kernels.cu"
-#include "src/tc_merge_f32.cuh"
-#include "src/kernels_coo_ell.cuh"
 #include "src/utils/preprocessing.h"
 #include "src/utils/preprocessing_gpu.cuh"
 
@@ -396,13 +394,14 @@ extern "C" __global__ void __launch_bounds__(256)
      }
 }
 
-__device__ void wgmma_m64n128k16(float d[8][8], floatX* sA, floatX* sB) {
-    uint64_t a_desc = make_smem_desc(&sA[0]); uint64_t b_desc = make_smem_desc(&sB[0]);
+__device__ __forceinline__ void wgmma_m64n256k16(uint32_t d[16][4], floatX* sA, floatX* sB) {
+    // uint64_t desc_a = make_smem_desc(&sA[0]); uint64_t desc_b = make_smem_desc(&sB[0]);
+    uint64_t desc_a = make_smem_desc(&sA[0]); uint64_t desc_b = make_smem_desc(&sB[0]);
     asm volatile(
         "{\n"
-        "wgmma.mma_async.sync.aligned.m64n128k16.f32.f16.f16 "
-        "{%0,   %1,   %2,   %3,   %4,   %5,   %6,   %7,   "
-        " %8,   %9,   %10,  %11,  %12,  %13,  %14,  %15,  "
+        "wgmma.mma_async.sync.aligned.m64n256k16.f16.f16.f16 "
+        "{%0,   %1,   %2,   %3,   %4,   %5,   %6,  %7,  "
+        " %8,   %9,  %10,  %11,   %12,  %13,  %14,  %15,  "
         " %16,  %17,  %18,  %19,  %20,  %21,  %22,  %23,  "
         " %24,  %25,  %26,  %27,  %28,  %29,  %30,  %31,  "
         " %32,  %33,  %34,  %35,  %36,  %37,  %38,  %39,  "
@@ -411,68 +410,29 @@ __device__ void wgmma_m64n128k16(float d[8][8], floatX* sA, floatX* sB) {
         " %56,  %57,  %58,  %59,  %60,  %61,  %62,  %63},"
         " %64,"
         " %65,"
-        " %66,    %67,  %68,  %69,  %70;\n"
+        " %66,  %67,  %68,  %69,  %70;\n"
         "}\n"
-        : "+f"(d[0][0]), "+f"(d[0][1]), "+f"(d[0][2]), "+f"(d[0][3]), "+f"(d[0][4]), "+f"(d[0][5]),
-            "+f"(d[0][6]), "+f"(d[0][7]), "+f"(d[1][0]), "+f"(d[1][1]), "+f"(d[1][2]), "+f"(d[1][3]),
-            "+f"(d[1][4]), "+f"(d[1][5]), "+f"(d[1][6]), "+f"(d[1][7]), "+f"(d[2][0]), "+f"(d[2][1]),
-            "+f"(d[2][2]), "+f"(d[2][3]), "+f"(d[2][4]), "+f"(d[2][5]), "+f"(d[2][6]), "+f"(d[2][7]),
-            "+f"(d[3][0]), "+f"(d[3][1]), "+f"(d[3][2]), "+f"(d[3][3]), "+f"(d[3][4]), "+f"(d[3][5]),
-            "+f"(d[3][6]), "+f"(d[3][7]), "+f"(d[4][0]), "+f"(d[4][1]), "+f"(d[4][2]), "+f"(d[4][3]),
-            "+f"(d[4][4]), "+f"(d[4][5]), "+f"(d[4][6]), "+f"(d[4][7]), "+f"(d[5][0]), "+f"(d[5][1]),
-            "+f"(d[5][2]), "+f"(d[5][3]), "+f"(d[5][4]), "+f"(d[5][5]), "+f"(d[5][6]), "+f"(d[5][7]),
-            "+f"(d[6][0]), "+f"(d[6][1]), "+f"(d[6][2]), "+f"(d[6][3]), "+f"(d[6][4]), "+f"(d[6][5]),
-            "+f"(d[6][6]), "+f"(d[6][7]), "+f"(d[7][0]), "+f"(d[7][1]), "+f"(d[7][2]), "+f"(d[7][3]),
-            "+f"(d[7][4]), "+f"(d[7][5]), "+f"(d[7][6]), "+f"(d[7][7])
-        : "l"(a_desc), "l"(b_desc), "n"(1), "n"(1), "n"(1), "n"(0), "n"(0));
-}
-
-__device__ __forceinline__ void wgmma_m64n256k16(float d[16][8], floatX* sA, floatX* sB) {
-    // uint64_t desc_a = make_smem_desc(&sA[0]); uint64_t desc_b = make_smem_desc(&sB[0]);
-    uint64_t desc_a = make_smem_desc(&sA[0]); uint64_t desc_b = make_smem_desc(&sB[0]);
-    asm volatile(
-        "{\n"
-        "wgmma.mma_async.sync.aligned.m64n256k16.f32.f16.f16 "
-        "{%0,   %1,   %2,   %3,   %4,   %5,   %6,   %7,   "
-        " %8,   %9,   %10,  %11,  %12,  %13,  %14,  %15,  "
-        " %16,  %17,  %18,  %19,  %20,  %21,  %22,  %23,  "
-        " %24,  %25,  %26,  %27,  %28,  %29,  %30,  %31,  "
-        " %32,  %33,  %34,  %35,  %36,  %37,  %38,  %39,  "
-        " %40,  %41,  %42,  %43,  %44,  %45,  %46,  %47,  "
-        " %48,  %49,  %50,  %51,  %52,  %53,  %54,  %55,  "
-        " %56,  %57,  %58,  %59,  %60,  %61,  %62,  %63,  "
-        " %64,  %65,  %66,  %67,  %68,  %69,  %70,  %71,  "
-        " %72,  %73,  %74,  %75,  %76,  %77,  %78,  %79,  "
-        " %80,  %81,  %82,  %83,  %84,  %85,  %86,  %87,  "
-        " %88,  %89,  %90,  %91,  %92,  %93,  %94,  %95,  "
-        " %96,  %97,  %98,  %99,  %100, %101, %102, %103,  "
-        " %104, %105, %106, %107, %108, %109, %110, %111,  "
-        " %112, %113, %114, %115, %116, %117, %118, %119,  "
-        " %120, %121, %122, %123, %124, %125, %126, %127},"
-        " %128,"
-        " %129,"
-        " %130,    %131,  %132,  %133,  %134;\n"
-        "}\n"
-        :   "+f"(d[0][0]), "+f"(d[0][1]), "+f"(d[0][2]), "+f"(d[0][3]), "+f"(d[0][4]), "+f"(d[0][5]), "+f"(d[0][6]), "+f"(d[0][7]),
-            "+f"(d[1][0]), "+f"(d[1][1]), "+f"(d[1][2]), "+f"(d[1][3]), "+f"(d[1][4]), "+f"(d[1][5]), "+f"(d[1][6]), "+f"(d[1][7]),
-            "+f"(d[2][0]), "+f"(d[2][1]), "+f"(d[2][2]), "+f"(d[2][3]), "+f"(d[2][4]), "+f"(d[2][5]), "+f"(d[2][6]), "+f"(d[2][7]),
-            "+f"(d[3][0]), "+f"(d[3][1]), "+f"(d[3][2]), "+f"(d[3][3]), "+f"(d[3][4]), "+f"(d[3][5]), "+f"(d[3][6]), "+f"(d[3][7]),
-            "+f"(d[4][0]), "+f"(d[4][1]), "+f"(d[4][2]), "+f"(d[4][3]), "+f"(d[4][4]), "+f"(d[4][5]), "+f"(d[4][6]), "+f"(d[4][7]),
-            "+f"(d[5][0]), "+f"(d[5][1]), "+f"(d[5][2]), "+f"(d[5][3]), "+f"(d[5][4]), "+f"(d[5][5]), "+f"(d[5][6]), "+f"(d[5][7]),
-            "+f"(d[6][0]), "+f"(d[6][1]), "+f"(d[6][2]), "+f"(d[6][3]), "+f"(d[6][4]), "+f"(d[6][5]), "+f"(d[6][6]), "+f"(d[6][7]),
-            "+f"(d[7][0]), "+f"(d[7][1]), "+f"(d[7][2]), "+f"(d[7][3]), "+f"(d[7][4]), "+f"(d[7][5]), "+f"(d[7][6]), "+f"(d[7][7]),
-            "+f"(d[8][0]), "+f"(d[8][1]), "+f"(d[8][2]), "+f"(d[8][3]), "+f"(d[8][4]), "+f"(d[8][5]), "+f"(d[8][6]), "+f"(d[8][7]),
-            "+f"(d[9][0]), "+f"(d[9][1]), "+f"(d[9][2]), "+f"(d[9][3]), "+f"(d[9][4]), "+f"(d[9][5]), "+f"(d[9][6]), "+f"(d[9][7]),
-            "+f"(d[10][0]), "+f"(d[10][1]), "+f"(d[10][2]), "+f"(d[10][3]), "+f"(d[10][4]), "+f"(d[10][5]), "+f"(d[10][6]), "+f"(d[10][7]),
-            "+f"(d[11][0]), "+f"(d[11][1]), "+f"(d[11][2]), "+f"(d[11][3]), "+f"(d[11][4]), "+f"(d[11][5]), "+f"(d[11][6]), "+f"(d[11][7]),
-            "+f"(d[12][0]), "+f"(d[12][1]), "+f"(d[12][2]), "+f"(d[12][3]), "+f"(d[12][4]), "+f"(d[12][5]), "+f"(d[12][6]), "+f"(d[12][7]),
-            "+f"(d[13][0]), "+f"(d[13][1]), "+f"(d[13][2]), "+f"(d[13][3]), "+f"(d[13][4]), "+f"(d[13][5]), "+f"(d[13][6]), "+f"(d[13][7]),
-            "+f"(d[14][0]), "+f"(d[14][1]), "+f"(d[14][2]), "+f"(d[14][3]), "+f"(d[14][4]), "+f"(d[14][5]), "+f"(d[14][6]), "+f"(d[14][7]),
-            "+f"(d[15][0]), "+f"(d[15][1]), "+f"(d[15][2]), "+f"(d[15][3]), "+f"(d[15][4]), "+f"(d[15][5]), "+f"(d[15][6]), "+f"(d[15][7])
+        :   "+r"(d[0][0]), "+r"(d[0][1]), "+r"(d[0][2]), "+r"(d[0][3]),
+            "+r"(d[1][0]), "+r"(d[1][1]), "+r"(d[1][2]), "+r"(d[1][3]),
+            "+r"(d[2][0]), "+r"(d[2][1]), "+r"(d[2][2]), "+r"(d[2][3]),
+            "+r"(d[3][0]), "+r"(d[3][1]), "+r"(d[3][2]), "+r"(d[3][3]),
+            "+r"(d[4][0]), "+r"(d[4][1]), "+r"(d[4][2]), "+r"(d[4][3]),
+            "+r"(d[5][0]), "+r"(d[5][1]), "+r"(d[5][2]), "+r"(d[5][3]),
+            "+r"(d[6][0]), "+r"(d[6][1]), "+r"(d[6][2]), "+r"(d[6][3]),
+            "+r"(d[7][0]), "+r"(d[7][1]), "+r"(d[7][2]), "+r"(d[7][3]),
+            "+r"(d[8][0]), "+r"(d[8][1]), "+r"(d[8][2]), "+r"(d[8][3]),
+            "+r"(d[9][0]), "+r"(d[9][1]), "+r"(d[9][2]), "+r"(d[9][3]),
+            "+r"(d[10][0]), "+r"(d[10][1]), "+r"(d[10][2]), "+r"(d[10][3]), 
+            "+r"(d[11][0]), "+r"(d[11][1]), "+r"(d[11][2]), "+r"(d[11][3]), 
+            "+r"(d[12][0]), "+r"(d[12][1]), "+r"(d[12][2]), "+r"(d[12][3]), 
+            "+r"(d[13][0]), "+r"(d[13][1]), "+r"(d[13][2]), "+r"(d[13][3]), 
+            "+r"(d[14][0]), "+r"(d[14][1]), "+r"(d[14][2]), "+r"(d[14][3]), 
+            "+r"(d[15][0]), "+r"(d[15][1]), "+r"(d[15][2]), "+r"(d[15][3])
         : "l"(desc_a), "l"(desc_b), "n"(1), "n"(1), "n"(1), "n"(0), "n"(0));
 }
 #endif    
 
+#ifndef COBRA_TC_WMMA  // H100 (sm_90a): wgmma + TMA
 template <int BM, int BN, int BK>
 struct SMem {
     alignas(128) floatX A[2][BM*BK];
@@ -486,7 +446,7 @@ __device__ inline int swizzle128B(int logical_byte) {
 }
 
 template<int BM, int BN, int BK, int WGMMA_M, int WGMMA_N, int WGMMA_K, int NUM_THREADS>
-__global__ void tc(float* C,
+__global__ void tc(floatX* C,
     const CUtensorMap* tensorMapA,
     const CUtensorMap* tensorMapB,
     int M, int N, int K,
@@ -495,7 +455,7 @@ __global__ void tc(float* C,
     SMem<BM, BN, BK> &s = *reinterpret_cast<SMem<BM, BN, BK> *>(smem);
 
     int tic = 0, toc = 1; // Double buffering flip-flop smem destination
-    float d[WGMMA_N/16][8] = {0.f}; // N/2 regs for D
+    uint32_t d[WGMMA_N/16][4] = {0.f}; // N/2 regs for D
 
     const int ki_max = K/BK;
     int ni = blockIdx.x % (N/BN);
@@ -573,29 +533,22 @@ __global__ void tc(float* C,
     int lane = tid % 32;
     int row = warp * 16 + lane / 4;
     // floatX* blockC = C + mi*BM + ni*BN*M; // offset into C block
-    float* blockC = C + mi + ni*BN*M; // offset into C block // CHANGED!!
+    floatX* blockC = C + mi + ni*BN*M; // offset into C block // CHANGED!!
     for (int w = 0; w < WGMMA_N/16; w++) {
         int col = 16*w + 2*(tid % 4);
         #define C(r, c) blockC[(r) + wg*WGMMA_M + (c)*M] // Putting paranthesis around r and c important for operator precedence
-#if defined(BFLOAT16)
-        C(row, col) = d[w][0];
-        C(row, col+1) = d[w][1];
-        C(row+8, col) = d[w][2];
-        C(row+8, col+1) = d[w][3];
-        C(row, col+8) = d[w][4];
-        C(row, col+9) = d[w][5];
-        C(row+8, col+8) = d[w][6];
-        C(row+8, col+9) = d[w][7];
-#elif defined(PFLOAT16)
-        C(row, col) = d[w][0];
-        C(row, col+1) = d[w][1];
-        C(row+8, col) = d[w][2];
-        C(row+8, col+1) = d[w][3];
-        C(row, col+8) = d[w][4];
-        C(row, col+9) = d[w][5];
-        C(row+8, col+8) = d[w][6];
-        C(row+8, col+9) = d[w][7];
-#endif
+        __half2 h2_0 = reinterpret_cast<__half2&>(d[w][0]);
+        __half2 h2_1 = reinterpret_cast<__half2&>(d[w][1]);
+        __half2 h2_2 = reinterpret_cast<__half2&>(d[w][2]);
+        __half2 h2_3 = reinterpret_cast<__half2&>(d[w][3]);
+        C(row, col) = __low2half(h2_0);
+        C(row, col+1) = __high2half(h2_0);
+        C(row+8, col) = __low2half(h2_1);
+        C(row+8, col+1) =__high2half(h2_1);
+        C(row, col+8) = __low2half(h2_2);
+        C(row, col+9) = __high2half(h2_2);
+        C(row+8, col+8) = __low2half(h2_3);
+        C(row+8, col+9) = __high2half(h2_3);
         #undef C
     }
 
@@ -684,6 +637,9 @@ __host__ static inline CUtensorMap make_tensorMap(floatX* src, int blocks_height
 }
 
 CUtensorMap *d_tma_map_A = 0; CUtensorMap *d_tma_map_B = 0;
+#else
+#include "src/tc_wmma.cuh"  // A100 (sm_80) TC kernel
+#endif  // COBRA_TC_WMMA
 
 int main(int argc, char **argv) {
     std::string filename;
@@ -710,17 +666,9 @@ int main(int argc, char **argv) {
 
     const int M = adj.nrows(), N = 256, K = adj.nrows();
 
-    // COBRA_REPORT_MEM=1: report the device memory this run holds (appendix memory figure).
-    size_t memFree0 = 0, memTotal = 0;
-    if (getenv("COBRA_REPORT_MEM")) { cudaFree(0); cudaMemGetInfo(&memFree0, &memTotal); }
-    // cudaCheck(cudaDeviceSynchronize());
-    // std::cout << "Initial Memory Usage: " << std::endl;
-    // printMemoryUsage();
-    // cudaCheck(cudaDeviceSynchronize());
-
-    constexpr int BM = 128, BN = 256, BK = 64;
+    constexpr int BM = 64, BN = 256, BK = 64;
     constexpr int WGMMA_M = 64, WGMMA_N = 256, WGMMA_K = 16;
-    constexpr int NUM_THREADS = 128 * 2;
+    constexpr int NUM_THREADS = 128;
     constexpr int SKIP_IN_BLOCK = BM;
 
     int test_iterations = num_iters;
@@ -728,8 +676,7 @@ int main(int argc, char **argv) {
 
     float *hB, *hC; // Need separate hBT because you are working with B transposed for TC
     floatX *dA, *dATC, *dB, *dBT;
-    floatX *dC, *hCres;
-    float *dCT;
+    floatX *dC, *hCres, *dCT;
     int *dCols, *dOffsets, *mapRowsD, *mapColsD;
 
     float *dA32, *dATC32, *dB32, *dC32, *hCref;
@@ -797,7 +744,7 @@ int main(int argc, char **argv) {
     cudaCheck(cudaMalloc((void**)&dB, K*N*sizeof(floatX)));
     cudaCheck(cudaMalloc((void**)&dBT, NUMK4BL*N*sizeof(floatX)));
     cudaCheck(cudaMalloc((void**)&dC, M*N*sizeof(floatX)));
-    cudaCheck(cudaMalloc((void**)&dCT, compRowsPad*N*sizeof(float)));
+    cudaCheck(cudaMalloc((void**)&dCT, compRowsPad*N*sizeof(floatX)));
 
     // NUMK4BL rounds compCols up to a multiple of BK, so the transposed B
     // buffer has padding rows [compCols, NUMK4BL) that transpose_map never
@@ -811,10 +758,13 @@ int main(int argc, char **argv) {
     // rows [compRows, compRowsPad) are written with zeros by the TC kernel's
     // partial last block and never read back, but zero the whole buffer up
     // front for safety.
-    cudaCheck(cudaMemset(dCT, 0, compRowsPad*N*sizeof(float)));
+    cudaCheck(cudaMemset(dCT, 0, compRowsPad*N*sizeof(floatX)));
 
 
     cudaCheck(cudaDeviceSynchronize());
+    // std::cout << "Initial Memory Usage: " << std::endl;
+    // printMemoryUsage();
+    // cudaCheck(cudaDeviceSynchronize());
 
     dCols = fmt.cols; dOffsets = fmt.offsets; dA32 = fmt.vals; dATC32 = fmt.tcVals;
     mapRowsD = fmt.revMap; mapColsD = fmt.revMap;
@@ -825,25 +775,6 @@ int main(int argc, char **argv) {
     // Dense tiles
     int numDenseBlocks = fmt.nblocks;
     int numDenseGroups = fmt.ngroups;
-
-    // std::cout << "Original Graph, nodes: " << adj.nrows() << ", edges: " << adj.nvals() << std::endl; 
-    // std::cout << "Sparse Graph, nodes: " << M << ", edges: " << nsvals << std::endl; 
-    // std::cout << "Printing blocks: num: " << blocksDense->ngroups() << " " << numDenseBlocks << " nnzs: " << (adj.nvals() - nsvals) <<  std::endl;
-    // std::cout << "x-Size: " << blocksDense->xSize() << ", y-Size: " << blocksDense->ySize() << std::endl;
-    // float tcDensity = static_cast<float>(adj.nvals() - nsvals) / (numDenseBlocks * BM * BK);
-    // std::cout << "density: " << (tcDensity) << std::endl;
-    {
-      long tc_edges = (long)adj.nvals() - (long)nsvals;
-      double tcDensity = (double)tc_edges / ((double)numDenseBlocks * BM * BK + 1e-9);
-      double tcFrac = (double)tc_edges / ((double)adj.nvals() + 1e-9);
-      // extra columns: total_edges,tc_edges,num_blocks,tcDensity,tcFrac
-      // Disabled for the standard cobra_eval.csv (clean graph,preci,algo,pre,err,time,std).
-      // Re-enable this print for the extra-columns evaluation.
-      // std::cout << adj.nvals() << "," << tc_edges << "," << numDenseBlocks << ","
-      //           << tcDensity << "," << tcFrac << ",";
-      (void)tc_edges; (void)tcDensity; (void)tcFrac;
-    }
-
 
     cudaMemcpy(dB32, hB, K*N*sizeof(float), cudaMemcpyHostToDevice);
     cudaMemcpy(dC32, hC, M*N*sizeof(float), cudaMemcpyHostToDevice);
@@ -878,22 +809,13 @@ int main(int argc, char **argv) {
     f32_to_fp16_kernel<<<(K*N+255)/256, 256>>>(dB32, dB, K*N);
     f32_to_fp16_kernel<<<(M*N+255)/256, 256>>>(dC32, dC, M*N);  
 #endif    
-
-    // COBRA_REPORT_MEM: drop the harness's fp32 staging (the uploaded input CSR, the
-    // formatter's fp32 output, fp32 B and C) so the report counts what the SpMM itself uses.
-    if (getenv("COBRA_REPORT_MEM")) {
-        cudaCheck(cudaDeviceSynchronize());
-        cudaFree(dB32); cudaFree(dC32); cudaFree(fmt.tcVals);
-        cudaFree(fmt.vals);                       // dVals0 itself when the CSR is the input
-        if (!fmt.csrIsInput) { cudaFree(dOff0); cudaFree(dIds0); cudaFree(dVals0); }
-    }
     // TODO need to change this if you're going for some other N value
     if (compCols > 0){
         transpose_map<<<compCols, 256>>>(dB, dBT, compCols, N, NUMK4BL, mapColsD);
         // transpose_fact<<<compCols, 256>>>(dB, dBT, compCols, N, NUMK4BL);
     }
     if (compRows > 0){
-        transpose_map_cvt<<<compRows, 256>>>(dC, dCT, compRows, N, compRowsPad, mapRowsD);
+        transpose_map<<<compRows, 256>>>(dC, dCT, compRows, N, compRowsPad, mapRowsD);
     }
     cudaCheck(cudaDeviceSynchronize());
     cudaCheck(cudaGetLastError());
@@ -904,6 +826,7 @@ int main(int argc, char **argv) {
     // before the timed loop) also guarantees the HtoD copy of the map is
     // complete before any kernel launch on stream2 reads it -- removing the
     // cross-stream race the per-iteration construction was exposed to.
+#ifndef COBRA_TC_WMMA
     if (numDenseBlocks > 0){
         d_tma_map_A = allocate_tensorMap<BM, BK>(dATC, numDenseBlocks, 1);
         d_tma_map_B = allocate_tensorMap<BN, BK>(dBT, N/BN, NUMK4BL/BK);
@@ -913,6 +836,7 @@ int main(int argc, char **argv) {
         cudaCheck(cudaFuncSetAttribute(kernel,
             cudaFuncAttributeMaxDynamicSharedMemorySize, sMemSize));
     }
+#endif
     cudaCheck(cudaDeviceSynchronize());
     cudaCheck(cudaGetLastError());
 
@@ -943,11 +867,18 @@ int main(int argc, char **argv) {
 
             // Tensor maps (d_tma_map_A / d_tma_map_B) were built once before
             // the loop. Just launch the kernel with the device pointers.
+#ifndef COBRA_TC_WMMA
             auto* kernel = tc<BM, BN, BK, WGMMA_M, WGMMA_N, WGMMA_K, NUM_THREADS>;
             constexpr size_t sMemSize = sizeof(SMem<BM, BN, BK>);
+#endif
 
+#ifdef COBRA_TC_WMMA
+            tc_wmma<BM, BN, BK><<<numDenseGroups, tc_wmma_threads(BN), 0, stream2>>>(
+                dCT, dATC, dBT, compRowsPad, NUMK4BL, xCoords, yCoords, tcOffsets);
+#else
             kernel<<<numDenseGroups, NUM_THREADS, sMemSize, stream2>>>(dCT,
                 d_tma_map_A, d_tma_map_B, compRowsPad, N, compCols, xCoords, yCoords, tcOffsets);
+#endif
         }
 
         cudaStreamCreate(&stream1);
@@ -1053,7 +984,7 @@ int main(int argc, char **argv) {
             dim3 blockDim_add(256);
             // 4th arg is the dCT column stride (compRowsPad); the grid only
             // launches compRows blocks so the tx < stride bound is still met.
-            inplace_addT_map_f32<<<gridDim_add, blockDim_add>>>(dC, dCT, M, compRowsPad, mapRowsD);
+            inplace_addT_map<<<gridDim_add, blockDim_add>>>(dC, dCT, M, compRowsPad, mapRowsD);
         }
 
         // Record stop
@@ -1128,166 +1059,11 @@ int main(int argc, char **argv) {
             tested = true;
             std::cout << std::sqrt(error_sqr/(M*N));
 
-            // cudaCheck(cudaDeviceSynchronize());
-            // std::cout << "Memory Usage: " << std::endl;
-            // printMemoryUsage();
-            cudaCheck(cudaDeviceSynchronize());
-
         }
     }
 
-    if (getenv("COBRA_REPORT_MEM")) {
-        size_t memFree1 = 0; cudaDeviceSynchronize(); cudaMemGetInfo(&memFree1, &memTotal);
-        fprintf(stderr, "mem_bytes=%zu\n", memFree0 - memFree1);
-    }
     std::cout << "," << calc_mean(times_arr) << "," << calc_std(times_arr) << std::endl;
     // std::cout << "," << calc_mean(times_arr) << "," << calc_std(times_arr) << std::endl;
-
-    // ---- COBRA_PROFILE_STREAMS: isolate the TC-stream vs CSR-residue-stream
-    // costs so we can tell which is the critical path (overall ~ max of the two,
-    // as they run concurrently). Written to stderr so the stdout CSV is intact.
-    if (getenv("COBRA_PROFILE_STREAMS")) {
-        // This profiling path builds COO and ELL copies on the host, so bring the
-        // formatted residue back from the device first.
-        std::vector<int> hOffsetsV((size_t)segments * (M + 1)), hColsV((size_t)nsvals);
-        std::vector<float> hValsV((size_t)nsvals);
-        cudaMemcpy(hOffsetsV.data(), dOffsets, hOffsetsV.size() * sizeof(int), cudaMemcpyDeviceToHost);
-        cudaMemcpy(hColsV.data(), dCols, hColsV.size() * sizeof(int), cudaMemcpyDeviceToHost);
-        cudaMemcpy(hValsV.data(), dA32, hValsV.size() * sizeof(float), cudaMemcpyDeviceToHost);
-        int *total_offsets = hOffsetsV.data(), *total_cols = hColsV.data();
-        float *total_vals = hValsV.data();
-        int reps = 50, warm = 5;
-        cudaEvent_t es, ee; cudaEventCreate(&es); cudaEventCreate(&ee);
-        std::vector<float> tct, rest;
-        if (numDenseBlocks > 0) {
-            auto* kernel = tc<BM, BN, BK, WGMMA_M, WGMMA_N, WGMMA_K, NUM_THREADS>;
-            constexpr size_t sMemSize = sizeof(SMem<BM, BN, BK>);
-            for (int r = 0; r < reps + warm; r++) {
-                cudaEventRecord(es);
-                kernel<<<numDenseGroups, NUM_THREADS, sMemSize>>>(dCT,
-                    d_tma_map_A, d_tma_map_B, compRowsPad, N, compCols,
-                    xCoords, yCoords, tcOffsets);
-                cudaEventRecord(ee); cudaEventSynchronize(ee);
-                float ms; cudaEventElapsedTime(&ms, es, ee);
-                if (r >= warm) tct.push_back(ms);
-            }
-        }
-        for (int r = 0; r < reps + warm; r++) {
-            cudaEventRecord(es);
-            for (int i = 0; i < segments; i++) {
-                int start_vals = total_bounds[i * 2];
-                dim3 g(((int)(nrows - 1) / 8) + 1, (int)N / 256), b(32, 8);
-                if (degree_threshold > 2048)
-                    default_function_kernel256_fp16_vld_local<<<g, b>>>(
-                        dC, &dOffsets[i * (nrows + 1)], &dA[start_vals], dB,
-                        &dCols[start_vals], nrows, N);
-                else
-                    default_function_kernel256_fp16_vld_dyn<<<g, b>>>(
-                        dC, &dOffsets[i * (nrows + 1)], &dA[start_vals], dB,
-                        &dCols[start_vals], nrows, N, degree_threshold);
-            }
-            cudaEventRecord(ee); cudaEventSynchronize(ee);
-            float ms; cudaEventElapsedTime(&ms, es, ee);
-            if (r >= warm) rest.push_back(ms);
-        }
-        double tc_ms = tct.empty() ? 0.0 : calc_mean(tct);
-        double res_ms = calc_mean(rest);
-
-        // ---- Same residue, swapped format: COO and ELL (per segment) ----
-        // COO reuses the residue values (dA) and column ids (dCols); only a
-        // per-nonzero row index array is new.
-        int *dResRows;
-        cudaCheck(cudaMalloc(&dResRows, (size_t)nsvals * sizeof(int)));
-        {
-            std::vector<int> hR((size_t)nsvals);
-            for (int sg = 0; sg < segments; sg++) {
-                int base = total_bounds[sg * 2];
-                int *segoff = &total_offsets[sg * (nrows + 1)];
-                for (int r = 0; r < nrows; r++)
-                    for (int k = segoff[r]; k < segoff[r + 1]; k++) hR[base + k] = r;
-            }
-            cudaMemcpy(dResRows, hR.data(), (size_t)nsvals * sizeof(int),
-                       cudaMemcpyHostToDevice);
-        }
-        std::vector<float> coot;
-        for (int r = 0; r < reps + warm; r++) {
-            cudaEventRecord(es);
-            for (int i = 0; i < segments; i++) {
-                int base = total_bounds[i * 2];
-                long long segnnz = total_offsets[i * (nrows + 1) + nrows];
-                dim3 g((unsigned)(((segnnz - 1) / 8) + 1), (int)N / 256), b(32, 8);
-                coo_kernel256_fp16_vld<<<g, b>>>(
-                    dC, &dResRows[base], &dCols[base], &dA[base], dB, segnnz, N);
-            }
-            cudaEventRecord(ee); cudaEventSynchronize(ee);
-            float ms; cudaEventElapsedTime(&ms, es, ee);
-            if (r >= warm) coot.push_back(ms);
-        }
-        double coo_ms = calc_mean(coot);
-
-        // ELL per segment (column-major, zero-padded to that segment's max row
-        // length). Guard against padding blowup.
-        double ell_ms = -1.0; double ellGB = 0.0; int ellMax = 0;
-        std::vector<int*> dEllC(segments, nullptr);
-        std::vector<__half*> dEllV(segments, nullptr);
-        std::vector<int> segMaxrl(segments, 0);
-        double ellBytes = 0.0;
-        for (int sg = 0; sg < segments; sg++) {
-            int *segoff = &total_offsets[sg * (nrows + 1)];
-            int mrl = 0;
-            for (int r = 0; r < nrows; r++) mrl = std::max(mrl, segoff[r + 1] - segoff[r]);
-            segMaxrl[sg] = mrl; ellMax = std::max(ellMax, mrl);
-            ellBytes += (double)mrl * nrows * (sizeof(int) + sizeof(__half));
-        }
-        ellGB = ellBytes / 1e9;
-        if (ellGB <= 40.0) {
-            for (int sg = 0; sg < segments; sg++) {
-                int base = total_bounds[sg * 2];
-                int *segoff = &total_offsets[sg * (nrows + 1)];
-                int mrl = segMaxrl[sg];
-                std::vector<int> hC2((size_t)mrl * nrows, -1);   // -1 = early-exit sentinel
-                std::vector<__half> hV2((size_t)mrl * nrows, __float2half(0.0f));
-                for (int r = 0; r < nrows; r++) {
-                    int len = segoff[r + 1] - segoff[r];
-                    for (int k = 0; k < len; k++) {
-                        size_t slot = (size_t)r * mrl + k;   // row-major (optimal)
-                        hC2[slot] = total_cols[base + segoff[r] + k];
-                        hV2[slot] = __float2half(total_vals[base + segoff[r] + k]);
-                    }
-                }
-                cudaCheck(cudaMalloc(&dEllC[sg], (size_t)mrl * nrows * sizeof(int)));
-                cudaCheck(cudaMalloc(&dEllV[sg], (size_t)mrl * nrows * sizeof(__half)));
-                cudaMemcpy(dEllC[sg], hC2.data(), (size_t)mrl * nrows * sizeof(int), cudaMemcpyHostToDevice);
-                cudaMemcpy(dEllV[sg], hV2.data(), (size_t)mrl * nrows * sizeof(__half), cudaMemcpyHostToDevice);
-            }
-            std::vector<float> ellt;
-            for (int r = 0; r < reps + warm; r++) {
-                cudaEventRecord(es);
-                for (int sg = 0; sg < segments; sg++) {
-                    dim3 g(((int)(nrows - 1) / 8) + 1, (int)N / 256), b(32, 8);
-                    ell_kernel256_fp16_vld_rm<<<g, b>>>(
-                        dC, dEllC[sg], dEllV[sg], dB, nrows, segMaxrl[sg], N);
-                }
-                cudaEventRecord(ee); cudaEventSynchronize(ee);
-                float ms; cudaEventElapsedTime(&ms, es, ee);
-                if (r >= warm) ellt.push_back(ms);
-            }
-            ell_ms = calc_mean(ellt);
-        }
-
-        std::cerr << "\n[profile] denseBlocks=" << numDenseBlocks
-                  << " segments=" << segments << " residue_nnz=" << nsvals
-                  << " degThr=" << degree_threshold << "\n"
-                  << "[profile] TC-only stream          : " << tc_ms << " ms\n"
-                  << "[profile] residue CSR             : " << res_ms << " ms   -> overall max(TC,res) = " << std::max(tc_ms, res_ms) << " ms\n"
-                  << "[profile] residue COO             : " << coo_ms << " ms   -> overall max(TC,res) = " << std::max(tc_ms, coo_ms) << " ms\n";
-        if (ell_ms >= 0)
-            std::cerr << "[profile] residue ELL (maxrl=" << ellMax << ", " << ellGB << "GB) : " << ell_ms << " ms   -> overall max(TC,res) = " << std::max(tc_ms, ell_ms) << " ms\n";
-        else
-            std::cerr << "[profile] residue ELL (maxrl=" << ellMax << ", " << ellGB << "GB) : SKIPPED (padding blowup)\n";
-        cudaFree(dResRows);
-        for (int sg = 0; sg < segments; sg++) { if (dEllC[sg]) cudaFree(dEllC[sg]); if (dEllV[sg]) cudaFree(dEllV[sg]); }
-    }
 
     // Cleanup
     cudaEventDestroy(start);
