@@ -31,7 +31,7 @@ tables and numbers. A smoke test checks the installation in about two minutes.
 
 | | |
 |---|---|
-| GPU | NVIDIA H100 (we use an H100 NVL, 94 GB). A100 support is in progress (Section 9). |
+| GPU | NVIDIA H100 (we use an H100 NVL, 94 GB) for every result; NVIDIA A100 (we use an A100 80GB PCIe) for the A100 half of Fig. 7 and Table 6 (Section 3.1). |
 | Driver | One that supports CUDA 13.0 (the `cobra` and `cobra-gala` images use CUDA 13.0.1). |
 | Software | Docker and the NVIDIA Container Toolkit (`docker run --gpus all` must work). Python 3 on the host is not needed. |
 | Host memory | Our machine has 377 GB. The optional Pareto sweep needs about 236 GB for Products. |
@@ -56,6 +56,8 @@ data/
   <graph>/              original matrix: Adj_src.npy, Adj_dst.npy; GNN inputs: Feat.npy, Lab.npy,
                         TnMsk.npy, VlMsk.npy, TsMsk.npy; dense input hB.npy and fp32 result hC.npy
   louvain/<graph>/      the same graph after COBRA's Louvain reordering, plus perm.npy
+  louvain_a100/<graph>/ the orderings the A100's calibration gives: Products has its own, the
+                        other seven are links to louvain/ (their orderings are the same)
   pareto/h100nvl/       the exhaustive sweep behind Fig. 9 (<graph>_{ord,reord}.csv)
 ```
 
@@ -72,8 +74,9 @@ docker run --rm --gpus all -v "$PWD/data:/data:ro" -v "$PWD/results/smoke:/resul
 ```
 
 The smoke test tunes and runs COBRA on Pubmed and Arxiv in fp16 and bf16, runs cuSPARSE on
-the same matrices, and compares COBRA's plans and RMSE with `expected/h100nvl/`. It prints
-`PASS` and takes about 100 s on our H100 NVL.
+the same matrices, and compares COBRA's plans and RMSE with `expected/<gpu>/` (`h100nvl` or
+`a100`, whichever the image was built for). It prints `PASS` and takes about 100 s on our
+H100 NVL and on our A100.
 
 ## 3. Reproducing the evaluation
 
@@ -107,6 +110,30 @@ images has not been timed yet.
 and takes days, so Fig. 9 and the Sec. 6.5 gap use the sweep shipped in `data/pareto/h100nvl/`.
 `run_all.sh --pareto` reruns it (`scripts/run_pareto.sh`) and uses the new sweep instead.
 
+### 3.1 On an A100
+
+The A100 half of Fig. 7 ((17)-(32)) and the A100 rows of Table 6 come from a second machine.
+The same tree builds for both GPUs: on an A100, `run_all.sh` builds COBRA for sm_80 with the
+wmma TC kernel (`cobra/src/tc_wmma.cuh`) and uses `configs/a100/cobra_calib.conf`.
+
+```bash
+# On the A100 machine (same clone, same dataset):
+scripts/run_all.sh                                # build, spmm and baselines; about 2.7 h
+# Copy results/a100/ to the H100 machine, then there:
+scripts/run_all.sh --only paper --a100 path/to/results/a100
+```
+
+On an A100, `run_all.sh` runs `build,spmm,baselines` by default and refuses the GNN,
+ablation and Pareto steps, which the paper runs only on the H100. Our A100 run took 17 min
+for `build`, 13 min for `cusparse` (most of it the bf16 ALG2 runs on Reddit and Myciel17, see
+Section 9), 93 min for `cobra_spmm`, and 29, 6 and 4 min for `sspmm`, `flashsparse` and
+`sparsetir`. The smoke test in Section 2.2 works the same way on the A100.
+
+To recalibrate instead of using the shipped file, run `--only build,calibration`, copy
+`results/a100/calib/cobra_calib.conf` to `configs/a100/`, and rerun `--only build`.
+`scripts/run_calibration.sh` documents how delta, alpha and beta were set on the A100
+(`expected/a100/delta_density_sweep.csv` and `alpha_beta_real.txt` hold the evidence).
+
 ## 4. Where each result comes from
 
 Paths are under `results/<gpu>/paper/`. Every file in `numbers/` lists the values the paper
@@ -115,7 +142,7 @@ quotes, together with the rows they were computed from.
 | Paper item | Output | Generator (`scripts/paper/`) | Data step |
 |---|---|---|---|
 | Table 5 (datasets) | `tables/table5.tex`, `numbers/table5_numbers.md` | `table5_datasets.py` | none (reads `data/`) |
-| Fig. 7 (1)-(16), H100 | `figures/main_<graph>_<fp16\|bf16>.pdf`, `figures/pareto_legend.pdf` | `fig7_spmm.py` | `cusparse`, `cobra_spmm`, SpMM baselines |
+| Fig. 7 (1)-(16), H100; (17)-(32), A100 with `--a100` | `figures/main_<graph>_<fp16\|bf16>.pdf`, `figures/pareto_legend.pdf` | `fig7_spmm.py` | `cusparse`, `cobra_spmm`, SpMM baselines |
 | Table 6 (speedups and relative RMSE) | `tables/table6.tex`, `numbers/table6_numbers.md` | `table6_summary.py` | same as Fig. 7 |
 | Sec. 6.3 overheads (preprocessing in SpMM iterations, tuning time, SparseTIR's overhead) | `numbers/sec63_numbers.md` | `sec63_overheads.py` | `preprocessing`, `cobra_spmm`, `sparsetir` |
 | Table 7, and the Products epoch times in the text | `tables/table7.tex`, `numbers/table7_numbers.md` | `table7_gnn.py` | `gnn_*` |
@@ -137,9 +164,10 @@ all systems use the same dense input (`hB.npy`, `std::mt19937(42)`, normal(0, 2)
 What should match exactly, and what should not:
 
 - **COBRA's plans and RMSE are deterministic.** The orderings ship with the dataset and the
-  dense input is fixed, so on an H100 every plan the tuner emits and its RMSE should equal
-  `expected/h100nvl/`. `scripts/check_tuned.py <run> expected/h100nvl` compares them row by row
-  and fails on any difference in a plan or an RMSE above a relative 1e-3.
+  dense input is fixed, so every plan the tuner emits and its RMSE should equal
+  `expected/h100nvl/` on an H100 and `expected/a100/` on an A100.
+  `scripts/check_tuned.py <run> expected/<gpu>` compares them row by row and fails on any
+  difference in a plan or an RMSE above a relative 1e-3.
 - **Runtimes vary by GPU and machine.** `check_tuned.py` reports time as a ratio and flags
   ratios above 15%. Speedups are ratios of times measured in the same run, so they move less
   than the times do.
@@ -232,13 +260,19 @@ scripts/paper/       one generator per figure or table
 
 ## 9. Known differences and limitations
 
-- **A100.** The paper's A100 results (Fig. 7 (17)-(32) and the A100 rows of Table 6) need
-  COBRA's A100 kernels (wmma instead of `mma_async`) and an A100 calibration, which this
-  version does not include yet. With A100 results in `<dir>`, `run_all.sh --a100 <dir>`
-  merges them into Fig. 7 and Table 6.
+- **A100.** The paper's A100 numbers came from an earlier A100 port of COBRA, calibrated by
+  hand. This artifact's A100 build uses the same tuner and plans as the H100 with a wmma TC
+  kernel and a measured calibration (delta 1/4, as in Sec. 4.2.2). Most results match the
+  paper's A100 data closely: cuSPARSE, SSpMM, FlashSparse and SparseTIR are within about 3% of
+  its times, with the same RMSE, and COBRA's most precise point is 0.74-1.09x the paper's time
+  with the H100's RMSE. Two differences: with the A100's gamma, Products gets a different
+  Louvain ordering (`louvain_a100/`), and Myciel17 gets CSR-only plans, so its balanced and
+  fastest points have a higher RMSE than on the H100.
 - **WACO.** The WACO overhead numbers in Section 6.3 are not reproduced.
-- **cuSPARSE ALG2 with bf16 on the A100.** The paper omits these points because of
-  anomalously high runtimes (Section 6.3).
+- **cuSPARSE ALG2 with bf16 on the A100.** On Reddit and Myciel17 every ALG2 bf16 call takes
+  1.1-2 s (about 100x ALG3), and padding the rows or preprocessing does not help. As in the
+  paper, `fig7_spmm.py` and `table6_summary.py` omit these two points and print a note; the
+  bf16 CuSparse-A2 column of Table 6 is a geo-mean over the other six graphs.
 - **Louvain ordering.** The orderings ship with the dataset, so all results use the same
   ones. `run_reorder.sh` regenerates them. Which Louvain settings are used depends on gamma, so
   a calibration with a different gamma can give a different ordering.

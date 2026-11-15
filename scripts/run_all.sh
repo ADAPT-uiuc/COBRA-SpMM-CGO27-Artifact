@@ -5,7 +5,8 @@
 #
 #   scripts/run_all.sh [options]
 #     --data DIR      the dataset (original matrices in DIR/<graph>/, COBRA's Louvain orderings
-#                     in DIR/louvain/<graph>/, the shipped Pareto sweep in DIR/pareto/h100nvl/)
+#                     in DIR/louvain/<graph>/ (H100) and DIR/louvain_a100/<graph>/ (A100), the
+#                     shipped Pareto sweep in DIR/pareto/h100nvl/)
 #                     default: $DATA or ./data
 #     --results DIR   where results go (default: ./results/<gpu>)
 #     --a100 DIR      A100 results to merge into Fig. 7 and Table 6 (from a run on an A100)
@@ -111,6 +112,10 @@ if want spmm; then   # Fig. 7, Table 6, Sec. 6.3
     if [ ! -f "$ROOT/configs/$TAG/cobra_calib.conf" ]; then
         echo "configs/$TAG/cobra_calib.conf is missing: run --only build,calibration, copy"
         echo "$R/calib/cobra_calib.conf there, then rerun --only build"; exit 1
+    fi
+    ord_dir=louvain; [ "$TAG" = a100 ] && ord_dir=louvain_a100
+    if [ ! -d "$DATA/$ord_dir/ogbn-products" ]; then
+        echo "$DATA/$ord_dir/ is missing (COBRA's Louvain orderings for this GPU; see README 2.1)"; exit 1
     fi
     step cusparse      cobra bash scripts/run_cusparse.sh
     step cobra_spmm    cobra bash scripts/run_spmm.sh

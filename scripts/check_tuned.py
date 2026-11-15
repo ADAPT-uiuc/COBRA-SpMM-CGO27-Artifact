@@ -35,6 +35,8 @@ for name in ('cobra_curve.csv', 'cobra_curve_bf16.csv'):
     exp = load(os.path.join(a.expected_dir, name), lambda r: (r['graph'], r['threshold']))
     if run is None:
         continue
+    if exp is None:
+        print(f"  {name}: no expected file in {a.expected_dir}"); bad += 1; continue
     rows = plan_bad = rmse_bad = slow = 0
     worst = 0.0
     for k, r in run.items():
@@ -57,7 +59,9 @@ run = load(os.path.join(a.run_dir, 'cobra_eval_tuned_configs.csv'),
            lambda r: (r['graph'], r['preci'], r['algo']))
 exp = load(os.path.join(a.expected_dir, 'cobra_eval_tuned_configs.csv'),
            lambda r: (r['graph'], r['preci'], r['algo']))
-if run:
+if run and exp is None:
+    print(f"\nno cobra_eval_tuned_configs.csv in {a.expected_dir}")
+elif run:
     print(f"\nReported points (informational)\n{'graph':<12}{'prec':<6}{'point':<6}{'plan':<6}"
           f"{'rmse':>12}{'expected':>12}{'time ms':>10}{'expected':>10}{'ratio':>7}")
     for k, r in run.items():
