@@ -47,4 +47,6 @@ COPY --from=nvidia/cuda:12.4.1-devel-ubuntu22.04 /usr/local/cuda-12.4 /usr/local
 ENV PATH=/usr/local/cuda-12.4/bin:${PATH}
 
 COPY spmm_tc_correct.py utils.py to_csv.py entrypoint.sh /opt/cobra/
+# run_all.sh runs the image as the calling user (--user), not root: TVM's pickle_memoize writes .pkl_memoize_py3 in the working directory /opt/cobra.
+RUN chmod -R a+rwX /opt/cobra
 ENTRYPOINT ["bash", "/opt/cobra/entrypoint.sh"]

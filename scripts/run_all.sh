@@ -71,7 +71,14 @@ step() {   # step <name> <command...>
     echo "$((SECONDS - t0)) s" > "$R/.done/$name"
     echo "    $name: $((SECONDS - t0)) s"
 }
-DOCKER=(docker run --rm --gpus all --user "$(id -u):$(id -g)" -v "$DATA:/data:ro")
+# HOME=/tmp: with --user, HOME is / and tools that write under it (DGL's ~/.dgl) fail.
+DOCKER=(docker run --rm --gpus all --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$DATA:/data:ro")
+# need_rows <csv> <n>: fail a step whose result CSV has fewer than n data rows (the baseline
+# images exit 0 even when every graph fails).
+need_rows() {
+    local n; n=$(($(wc -l < "$1" 2>/dev/null || echo 1) - 1))
+    if [ "$n" -lt "$2" ]; then echo "error: $1 has $n of $2 rows"; return 1; fi
+}
 cobra()   { "${DOCKER[@]}" -v "$R/spmm/cobra:/results" cobra "$@"; }
 calib()   { "${DOCKER[@]}" -v "$R/calib:/results" cobra "$@"; }
 gala()    { "${DOCKER[@]}" -v "$R:/results" cobra-gala "$@"; }
@@ -112,9 +119,12 @@ if want spmm; then   # Fig. 7, Table 6, Sec. 6.3
     fi
 fi
 if want baselines; then
-    step sspmm       "${DOCKER[@]}" -v "$R/spmm/sspmm:/results" cobra-sspmm
-    step flashsparse "${DOCKER[@]}" -v "$R/spmm/flashsparse:/results" cobra-flashsparse
-    step sparsetir   "${DOCKER[@]}" -v "$R/spmm/sparsetir:/results" cobra-sparsetir
+    step sspmm       bash -c "$(printf '%q ' "${DOCKER[@]}") -v '$R/spmm/sspmm:/results' cobra-sspmm &&
+        $(declare -f need_rows); need_rows '$R/spmm/sspmm/sspmm.csv' 8"
+    step flashsparse bash -c "$(printf '%q ' "${DOCKER[@]}") -v '$R/spmm/flashsparse:/results' cobra-flashsparse &&
+        $(declare -f need_rows); need_rows '$R/spmm/flashsparse/flashsparse.csv' 8"
+    step sparsetir   bash -c "$(printf '%q ' "${DOCKER[@]}") -v '$R/spmm/sparsetir:/results' cobra-sparsetir &&
+        $(declare -f need_rows); need_rows '$R/spmm/sparsetir/sparsetir.csv' 8"
 fi
 if want gnn; then    # Table 7, Fig. 8, Table 8
     step gnn_cobra       gala bash scripts/run_gnn.sh

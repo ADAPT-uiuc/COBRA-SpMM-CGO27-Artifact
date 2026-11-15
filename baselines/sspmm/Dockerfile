@@ -29,4 +29,6 @@ RUN mkdir -p bin out data && \
 
 COPY prepare_inputs.py run_eval.sh compute_rmse.py to_csv.py entrypoint.sh /opt/cobra/
 ENV ARCH=${ARCH}
+# run_all.sh runs the image as the calling user (--user), not root: run_eval.sh creates ../benchmark, ./data and eval_single.txt under /opt/SSpMM.
+RUN chmod -R a+rwX /opt/SSpMM /opt/cobra
 ENTRYPOINT ["bash", "/opt/cobra/entrypoint.sh"]
