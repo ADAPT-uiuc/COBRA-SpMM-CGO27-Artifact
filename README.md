@@ -154,7 +154,8 @@ quotes, together with the rows they were computed from.
 
 The raw results stay next to the paper outputs: `results/<gpu>/spmm/<system>/` and
 `results/<gpu>/gnn/<system>/`. All SpMM results share one schema,
-`graph,preci,algo,pre,err,time,std` (time in ms, `err` = RMSE against the fp32 result), and
+`graph,preci,algo,pre,err,time,std` (time and its sample standard deviation `std` in ms, `err` = RMSE
+against the fp32 result; SSpMM and FlashSparse leave `std` empty), and
 all systems use the same dense input (`hB.npy`, `std::mt19937(42)`, normal(0, 2), N = 256).
 
 ## 5. Checking the results

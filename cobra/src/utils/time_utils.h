@@ -33,7 +33,7 @@ float calc_std(std::vector<float> &vec) {
         std::for_each(std::begin(vec), std::end(vec), [&](const float d) {
             std += (d - mean) * (d - mean);
         });
-        return (std / ((float) vec.size() - 1));
+        return sqrt(std / ((float) vec.size() - 1));   // sample standard deviation
     }
     return 0;
 }
