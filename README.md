@@ -56,8 +56,6 @@ data/
   <graph>/              original matrix: Adj_src.npy, Adj_dst.npy; GNN inputs: Feat.npy, Lab.npy,
                         TnMsk.npy, VlMsk.npy, TsMsk.npy; dense input hB.npy and fp32 result hC.npy
   louvain/<graph>/      the same graph after COBRA's Louvain reordering, plus perm.npy
-  louvain_a100/<graph>/ the orderings the A100's calibration gives: Products has its own, the
-                        other seven are links to louvain/ (their orderings are the same)
   pareto/h100nvl/       the exhaustive sweep behind Fig. 9 (<graph>_{ord,reord}.csv)
 ```
 
@@ -264,9 +262,11 @@ scripts/paper/       one generator per figure or table
   hand. This artifact's A100 build uses the same tuner and plans as the H100 with a wmma TC
   kernel and a measured calibration (delta 1/4, as in Sec. 4.2.2). Most results match the
   paper's A100 data closely: cuSPARSE, SSpMM, FlashSparse and SparseTIR are within about 3% of
-  its times, with the same RMSE, and COBRA's most precise point is 0.74-1.09x the paper's time
-  with the H100's RMSE. Two differences: with the A100's gamma, Products gets a different
-  Louvain ordering (`louvain_a100/`), and Myciel17 gets CSR-only plans, so its balanced and
+  its times, with the same RMSE, and COBRA's most precise point is 0.81-1.09x the paper's time
+  with the H100's RMSE. Both GPUs use the shipped (H100) orderings. With the A100's gamma
+  (56.6, against 48.2 on the H100), `reorder_native` would order Products differently: that
+  ordering makes COBRA 7-9% faster on Products on the A100, at the same RMSE, but it is not
+  shipped. Myciel17 gets CSR-only plans on the A100, so its balanced and
   fastest points have a higher RMSE than on the H100.
 - **WACO.** The WACO overhead numbers in Section 6.3 are not reproduced.
 - **cuSPARSE ALG2 with bf16 on the A100.** On Reddit and Myciel17 every ALG2 bf16 call takes
