@@ -11,7 +11,7 @@
 //
 // Setup: no Tensor Cores, one full-width segment, so every non-zero goes through
 // the CSR kernel whose colLim is exactly Eq. 2's knob. A values are all 1, and
-// B ~ N(0, 2) i.i.d. with seed 42, matching pareto_sweep.cu. For each threshold
+// B ~ N(0, 2) i.i.d. with seed 42, as in the eval binaries. For each threshold
 // t the CSR kernel accumulates rows with degree < t in 16 bits and the rest in
 // fp32, so t = 1 is the floor (fp16 inputs, fp32 accumulation everywhere) and
 // t > max degree makes every row lossy.

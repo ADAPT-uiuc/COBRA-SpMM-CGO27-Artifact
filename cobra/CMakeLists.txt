@@ -48,12 +48,6 @@ add_executable(cobra_tune  cobra_tune.cu)
 # Approximate GPU Louvain reordering: writes Adj_src/Adj_dst/perm.npy.
 add_executable(reorder_native reorder_native.cu)
 
-# Exhaustive search space for the Pareto frontier (Fig. 9). H100 only: its kernels are
-# wgmma/TMA, and Fig. 9 is an H100 experiment.
-if(COBRA_HOPPER)
-  add_executable(pareto_sweep pareto_sweep.cu)
-endif()
-
 # Ablations: CSR vs COO/ELL (Sec. 6.6), per-row check of Eq. 2, and the fp32 CSR iteration
 # time used for the preprocessing-cost comparison.
 add_executable(e_csr_formats  eval_csr_formats.cu)

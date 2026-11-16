@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""Fig. 8: test accuracy over epochs for the bf16 per-layer budget combinations on Reddit
-(run_gnn.sh logs), as 20-epoch means, with the early epochs and the low-accuracy band
-squeezed so the converged region is readable.
+"""Fig. 8: test accuracy over epochs on Reddit (run_gnn.sh logs).
 
-    fig8_accuracy.py --results <results> --out <dir> [--with-he]
+Default (the paper's figure): the fp32 original (GALA) and the four bf16 per-layer LE/HE
+combinations, per epoch over epochs 15-99, in the style of the paper's plotting notebook.
+
+--hp: instead the four bf16 LE/HP combinations over all epochs, as 20-epoch means, with the
+early epochs and the low-accuracy band squeezed so the converged region is readable
+(--with-he adds the HE combinations to that plot).
+
+    fig8_accuracy.py --results <results> --out <dir> [--hp [--with-he]]
 Writes <out>/accuracy_reddit.pdf.
 """
 import argparse, os, re
@@ -19,6 +24,13 @@ SERIES = [('LE-LE', 'Both LE'), ('HP-HP', 'Both HP'), ('LE-HP', 'L1:LE,L2:HP'),
           ('HP-LE', 'L1:HP,L2:LE')]
 HE_SERIES = [('HE-HE', 'Both HE'), ('LE-HE', 'L1:LE,L2:HE'), ('HE-LE', 'L1:HE,L2:LE')]
 MEAN_OVER = 20
+# The paper's figure: (log, label, Set1 colour index, line style).
+PAPER_SERIES = [('Reddit_fp32', '(1)-Original (32-bit)', 0, '-'),
+                ('Reddit_bf16_LE-LE', '(2)-Both layers LE', 1, '--'),
+                ('Reddit_bf16_HE-HE', '(3)-Both layers HE', 2, '--'),
+                ('Reddit_bf16_LE-HE', '(4)-L1: LE, L2: HE', 3, '--'),
+                ('Reddit_bf16_HE-LE', '(5)-L1: HE, L2: LE', 4, '--')]
+PAPER_EPOCHS = (15, 100)
 
 
 def test_acc(path):
@@ -43,13 +55,42 @@ def piecewise_linear(src, dst):
     return f
 
 
+def paper_figure(results, out_dir):
+    se, ee = PAPER_EPOCHS
+    sns.set_theme(style='whitegrid', font_scale=1.1)
+    palette = sns.color_palette('Set1')
+    fig, ax = plt.subplots(figsize=(6, 2.5))
+    for log, label, ci, ls in PAPER_SERIES:
+        p = os.path.join(results, 'gnn', 'cobra', f'{log}.log')
+        if not os.path.exists(p):
+            raise SystemExit(f'missing {p} (run_gnn.sh)')
+        acc = test_acc(p)[se:ee]
+        ax.plot(range(se, se + len(acc)), acc, color=palette[ci], linewidth=2.5, marker='o',
+                markersize=2, linestyle=ls, label=label)
+    ax.set_xlim(se, ee - 1)
+    ax.set_xlabel('Epoch', fontsize=12, labelpad=4)
+    ax.set_ylabel('Accuracy', fontsize=12, labelpad=4)
+    ax.grid(True, which='major', linestyle='--', linewidth=0.6, color='gray', alpha=0.8)
+    ax.set_axisbelow(True)
+    ax.margins(x=0, y=0)
+    ax.legend(loc='lower right', framealpha=0.8, fontsize=11)
+    fig.tight_layout()
+    out = os.path.join(out_dir, 'accuracy_reddit.pdf')
+    fig.savefig(out, format='pdf', bbox_inches='tight', pad_inches=0)
+    print(f"wrote {out}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--results', required=True)
     ap.add_argument('--out', required=True)
-    ap.add_argument('--with-he', action='store_true', help='also plot the HE combinations')
+    ap.add_argument('--hp', action='store_true',
+                    help='plot the LE/HP combinations (converged region) instead')
+    ap.add_argument('--with-he', action='store_true', help='with --hp: add the HE combinations')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
+    if not a.hp:
+        return paper_figure(a.results, a.out)
 
     series = []
     for i, (v, lab) in enumerate(SERIES + (HE_SERIES if a.with_he else [])):

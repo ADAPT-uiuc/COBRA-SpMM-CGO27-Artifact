@@ -9,9 +9,15 @@ cobra_tune actually emits as its error threshold is swept.
 
 Three operating points per graph, named to match the eval CSV's convention:
 
-    high   most precise      the lowest rmse the tuner can reach (threshold 0)
+    high   most precise      the plan cobra_tune emits at error threshold 0
     bal    in between        see --mid
-    low    most performant   the fastest point the tuner can reach (threshold inf)
+    low    most performant   the plan it emits at the unbounded threshold (the largest
+                             threshold swept, which saturates every row's budget)
+
+The two extremes are taken at exactly those thresholds, the solution the paper presents,
+not as the lowest-RMSE or fastest measured plan: a neighbouring threshold can produce the
+same RMSE with a slightly faster measured run, and on Myciel17/bf16 (H100) every threshold
+above 0 gives a TC plan with threshold 0's RMSE in a fifth of the time.
 
 --mid logmid (default) puts the middle point at the geometric midpoint of the
 error axis -- the point whose log(rmse) is closest to halfway between the two
@@ -117,18 +123,18 @@ def main():
             continue
         pts = rows[(g, preci)]
         front = staircase(pts)
-        precise = min(pts, key=lambda r: (float(r['rmse']), float(r['time_ms'])))
-        fastest = min(pts, key=lambda r: (float(r['time_ms']), float(r['rmse'])))
+        thr = lambda r: float(r['threshold'])          # 'inf' parses to infinity
+        precise = min(pts, key=thr)                     # threshold 0
+        fastest = max(pts, key=thr)                     # unbounded threshold
         chosen = {id(precise), id(fastest)}
         mid = pick_mid([r for r in front if id(r) not in chosen],
                        precise, fastest, args.mid)
 
-        # When the tuner's whole curve collapses to one operating point, the most
-        # precise and the most performant config are the same row; emitting it
-        # twice under two names would imply a trade-off that does not exist.
-        # Myciel17/bf16 on the 64x64 build is exactly this: 31 tuner outputs, one
-        # rmse (0.149759), a 0.41% spread in time. degree_threshold only governs
-        # CSR-residue rows and that graph has essentially none.
+        # If the curve has a single row, the two extremes are the same plan; emitting it
+        # twice under two names would imply a trade-off that does not exist. (Where all
+        # rows share one RMSE, e.g. Myciel17/bf16 on the H100 -- threshold 0's CSR plan
+        # and every other threshold's TC plan -- the extremes stay distinct and 'bal' is
+        # the fastest remaining point of the staircase.)
         points = (('high', precise), ('bal', mid), ('low', fastest))
         if precise is fastest:
             print(f"  {g}/{preci}: curve collapses to a single point -- "

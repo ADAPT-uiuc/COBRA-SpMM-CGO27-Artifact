@@ -1518,6 +1518,8 @@ int main(int argc, char **argv) {
     std::cout << "partition_tile = " << partitionTile << "  (L2 "
               << prop.l2CacheSize / (1024 * 1024) << "MB / (N=" << N << " * "
               << sizeof(floatX) << "B))\n";
+    // omega (Alg. 1): the device memory limit that a plan's TC blocks must fit in.
+    std::cout << "omega = " << (long long)prop.totalGlobalMem << "  (device memory, bytes)\n";
 
     std::ofstream out(outPath);
     out << "# COBRA-SpMM calibration (auto-generated)\n";
@@ -1527,6 +1529,7 @@ int main(int argc, char **argv) {
     out << "alpha=" << alpha << "\n";
     out << "beta=" << beta << "\n";
     out << "partition_tile=" << partitionTile << "\n";
+    out << "omega=" << (long long)prop.totalGlobalMem << "\n";
     if (reuseCutoff > 0) out << "reuse_cutoff=" << reuseCutoff << "\n";
     out.close();
     std::cout << "wrote " << outPath << "\n";

@@ -1,5 +1,5 @@
 diff --git a/SSpMM/sspmm_test.cpp b/SSpMM/sspmm_test.cpp
-index 22d0498..ff7c03b 100644
+index 22d0498..157b87a 100644
 --- a/SSpMM/sspmm_test.cpp
 +++ b/SSpMM/sspmm_test.cpp
 @@ -66,8 +66,41 @@ void BmFN(std::string benchmark, int N, int vec_length, int kernel, bool sorted,
@@ -46,16 +46,76 @@ index 22d0498..ff7c03b 100644
  
          float *output_value_host = new float[M * N];
  
-@@ -150,6 +183,8 @@ void BmFN(std::string benchmark, int N, int vec_length, int kernel, bool sorted,
+@@ -130,26 +163,31 @@ void BmFN(std::string benchmark, int N, int vec_length, int kernel, bool sorted,
+             printf("Using mma884 \n");
+             float total_msec = 0;
+             double Gperf = 0;
+-            for(int i = 0; i < repeat+warmup; i++){
+-                float msec = 0;
++            // Back-to-back timing (COBRA artifact): warmup calls, then `repeat` calls between
++            // two events, as FlashSparse and SparseTIR time theirs.
++            for(int i = 0; i < warmup; i++){
++                spmm::SpMM(m_vec, vec_length, N, K, d_row_indices, d_row_offsets, d_col_indices, d_value, d_rhs_matrix, d_output_value);
++            }
++            {
+                 cudaEvent_t start;
+                 cudaEvent_t end;
+                 checkCuda(cudaEventCreate(&start));
+                 checkCuda(cudaEventCreate(&end));
+                 checkCuda(cudaEventRecord(start));
+-
++                for(int i = 0; i < repeat; i++){
+                 spmm::SpMM(m_vec, vec_length, N, K, d_row_indices, d_row_offsets, d_col_indices, d_value, d_rhs_matrix, d_output_value);
+-
++                }
+                 checkCuda(cudaEventRecord(end));
+                 checkCuda(cudaEventSynchronize(end));
+-                checkCuda(cudaEventElapsedTime(&msec, start, end));
+-                if(i >= warmup) {total_msec = total_msec + msec;}
++                checkCuda(cudaEventElapsedTime(&total_msec, start, end));
+             }
+ 
+             Gperf = ((double)nnz) * N * 2 / 1000/ 1000 / total_msec * repeat;//nonzeros
              double sp = 100.0 - ((double)nnz * 100 / M / K);
              printf("M = %d, K = %d, N = %d, NNZ = %d, Sparsity = %lf%\n", M, K, N, nnz, sp);
              printf("\033[33mWMMA on TC Avager Performance = \033[35m%lf\033[0m \033[33mGFlops\033[0m\n", Gperf);
-+            double avg_msec = total_msec / (repeat - warmup);
++            double avg_msec = total_msec / repeat;   // the timed calls: `repeat`, not repeat - warmup
 +            printf("Average runtime = %lf ms\n", avg_msec);
              // printf("A_size:%d  B_size:%d  C_size:%d\n", sizeof(d_value), sizeof(d_rhs_matrix), sizeof(d_output_value));
              if(record){
                  std::ofstream outFile;
-@@ -250,6 +285,16 @@ void BmFN(std::string benchmark, int N, int vec_length, int kernel, bool sorted,
+@@ -178,20 +216,25 @@ void BmFN(std::string benchmark, int N, int vec_length, int kernel, bool sorted,
+             printf("Using Ro-SpMM \n");
+             float total_msec = 0;
+             double Gperf = 0;
+-            for(int i = 0; i < repeat+warmup; i++){
+-                float msec = 0;
++            // Back-to-back timing (COBRA artifact): warmup calls, then `repeat` calls between
++            // two events, as FlashSparse and SparseTIR time theirs.
++            for(int i = 0; i < warmup; i++){
++                
++                spmm::SSpMM(m_vec, vec_length, N, K, d_row_indices, d_row_offsets, d_col_indices, d_value, d_rhs_matrix, d_output_value);
++            }
++            {
+                 cudaEvent_t start;
+                 cudaEvent_t end;
+                 checkCuda(cudaEventCreate(&start));
+                 checkCuda(cudaEventCreate(&end));
+                 checkCuda(cudaEventRecord(start));
++                for(int i = 0; i < repeat; i++){
+                 
+                 spmm::SSpMM(m_vec, vec_length, N, K, d_row_indices, d_row_offsets, d_col_indices, d_value, d_rhs_matrix, d_output_value);
+-
++                }
+                 checkCuda(cudaEventRecord(end));
+                 checkCuda(cudaEventSynchronize(end));
+-                checkCuda(cudaEventElapsedTime(&msec, start, end));
+-                if(i >= warmup) {total_msec = total_msec + msec;}
++                checkCuda(cudaEventElapsedTime(&total_msec, start, end));
+             }
+ 
+             Gperf = ((double)nnz) * N * 2 / 1000/ 1000 / total_msec * repeat;//nonzeros
+@@ -250,6 +293,16 @@ void BmFN(std::string benchmark, int N, int vec_length, int kernel, bool sorted,
                  printf("Results verified: they agree.\n");
              }
              delete output_value_cuda;
@@ -73,7 +133,7 @@ index 22d0498..ff7c03b 100644
  
          // Free the memory
 diff --git a/SSpMM/tspmm_test.cpp b/SSpMM/tspmm_test.cpp
-index fbf05a7..539a666 100644
+index fbf05a7..a4fb5ca 100644
 --- a/SSpMM/tspmm_test.cpp
 +++ b/SSpMM/tspmm_test.cpp
 @@ -67,8 +67,41 @@ void BmFN(std::string benchmark, int N, int vec_length, int kernel, bool sorted,
@@ -124,7 +184,7 @@ index fbf05a7..539a666 100644
              else Gperf = Gperf1;
              printf("M = %d, K = %d, N = %d, NNZ = %d\n", M, K, N, nnz);
              printf("\033[33mWMMA on TC Avager Performance = \033[35m%lf\033[0m \033[33mGFlops\033[0m\n", Gperf);
-+            double avg_msec = total_msec / (repeat - warmup);
++            double avg_msec = total_msec / repeat;   // the timed calls: `repeat`, not repeat - warmup
 +            printf("Average runtime = %lf ms\n", avg_msec);
              if(record){
                  std::ofstream outFile;

@@ -83,8 +83,19 @@ struct CalibParams {
     // in L2 (see reorderPreCheck). cobra_calib measures it; this default is used
     // only when the calibration file has no value.
     double reuseCutoff = 0.6;
+    // omega (Alg. 1): the device memory limit, in bytes. A plan is rejected if its TC
+    // blocks need omega or more (see tcPlanBytes). cobra_calib writes the device's total
+    // memory; 0 = not in the file, so main() queries the device instead.
+    double omega = 0.0;
     std::string device = "unknown";
 };
+
+// Alg. 1's mem: the device memory a plan's TC blocks take, nB * bl.x * bl.y cells. At its
+// peak, formatting holds each cell twice, as fp32 (written by formatOnGpu) and as the 16-bit
+// copy the TC kernel reads, so 6 bytes per cell.
+static double tcPlanBytes(long long nBlocks, double cellsPerBlock) {
+    return (double)nBlocks * cellsPerBlock * (double)(sizeof(float) + 2);
+}
 
 static bool loadCalib(const std::string &path, CalibParams &c) {
     std::ifstream in(path);
@@ -112,6 +123,7 @@ static bool loadCalib(const std::string &path, CalibParams &c) {
         else if (key == "beta") c.beta = std::stod(val);
         else if (key == "partition_tile") c.partitionTile = std::stod(val);
         else if (key == "reuse_cutoff") c.reuseCutoff = std::stod(val);
+        else if (key == "omega") c.omega = std::stod(val);
         else if (key == "device") c.device = val;
     }
     return true;
@@ -235,7 +247,7 @@ static void clearGpuCache() { gpuCache.clear(); }
 // comparable between the CPU and GPU implementations. `cudaInit` (measured in
 // main) is CUDA context creation + module load, paid once per process before
 // any GPU work and unrelated to matrix size.
-struct TuneTimings { double upload = 0.0, count = 0.0, cudaInit = 0.0; };
+struct TuneTimings { double upload = 0.0, count = 0.0, cudaInit = 0.0; long long memRejected = 0; };
 
 // Fraction of non-zeros whose column was accessed within the previous `window`
 // non-zeros in CSR order. CPU version of gpuColumnReuse.
@@ -363,6 +375,11 @@ static PerfResult tunePerformance(const std::vector<std::pair<std::string, SM *>
                     nZ = countTCNNZs(*r.second, bl.rows, bl.cols, cal.delta, sk, &nb);
                 }
                 if (tm) tm->count += get_time() - tc0;
+                // Alg. 1 line 14: only plans whose TC blocks fit in device memory.
+                if (tcPlanBytes(nb, cells) >= cal.omega) {
+                    if (tm) tm->memRejected++;
+                    continue;
+                }
                 double score = (double)nZ - cal.delta * (double)nb * cells;
                 if (score > bestScore) {
                     bestScore = score;
@@ -710,6 +727,20 @@ int main(int argc, char **argv) {
     else
         std::cerr << "[cobra_tune] no calibration file at " << calibPath
                   << "; using built-in H100 defaults\n";
+    if (cal.omega <= 0.0) {
+        // No omega in the calibration file: use this device's memory, or no limit if
+        // there is no device (the CPU counter).
+        double tq0 = get_time();
+        int nDev = 0;
+        cudaDeviceProp prop;
+        if (cudaGetDeviceCount(&nDev) == cudaSuccess && nDev > 0 &&
+            cudaGetDeviceProperties(&prop, 0) == cudaSuccess)
+            cal.omega = (double)prop.totalGlobalMem;
+        else
+            cal.omega = 1e300;
+        cudaGetLastError();
+        cudaInitTime += get_time() - tq0;
+    }
     if (deltaOverride > 0.0) {
         cal.delta = deltaOverride;
         std::cerr << "[cobra_tune] delta overridden to " << cal.delta
@@ -804,7 +835,10 @@ int main(int argc, char **argv) {
         PerfResult perf1 = decided
             ? decidedPerformance(decidedOrder, orig, cal)
             : tunePerformance(reorders, blocks, skips, cal, useGpu, checkGpu, &tm);
-        double tAlg1 = get_time() - tA1 + preCheck.seconds;
+        double tAlg1 = get_time() - tA1 - tm.upload + preCheck.seconds;  // upload excluded
+        if (tm.memRejected > 0)
+            std::fprintf(stderr, "[cobra_tune] %lld candidate plans exceed omega = %.3g GB\n",
+                         tm.memRejected, cal.omega / 1e9);
         perf1.matrixDir = (perf1.reorder == "louvain") ? reordDir : origDir;
         SM *chosen = (perf1.reorder == "louvain") ? &reord : &orig;
 
@@ -847,7 +881,10 @@ int main(int argc, char **argv) {
         perfTimeSum += (tPerf - t0);
         errTimeSum += (t1 - tPerf);
     }
-    double perfTime = perfTimeSum / repeat + preCheck.seconds;  // the check runs once
+    // The tuning time assumes the matrices are already on the GPU, as in the preprocessing
+    // cost of Sec. 6.3: the one-off CSR upload for the GPU counter (tm.upload) is reported
+    // on its own line and excluded, like the reuse check's upload (preCheck.h2dSeconds).
+    double perfTime = (perfTimeSum - tm.upload) / repeat + preCheck.seconds;  // check runs once
     double errTime = errTimeSum / repeat;
     double totalTime = perfTime + errTime;
     // resolve the matrix directory for the winning reordering
@@ -871,18 +908,21 @@ int main(int argc, char **argv) {
                  "====================\n";
     std::cout << "matrix dir          : " << origDir << "\n";
     std::cout << "tuning time (s)     : " << totalTime
-              << "  (avg of " << repeat << " runs)\n";
+              << "  (avg of " << repeat << " runs; matrices on the GPU, uploads excluded)\n";
     std::cout << "  perf tuning (s)   : " << perfTime << "\n";
     std::cout << "    counting (s)    : " << (tm.count / repeat)
               << (useGpu ? "  [gpu]" : "  [cpu]") << "\n";
     if (useGpu || checkGpu) {
         std::cout << "    H2D upload (s)  : " << (tm.upload / repeat)
-                  << "  (one-off CSR upload)\n";
+                  << "  (one-off CSR upload, excluded from the tuning time)\n";
         std::cout << "    count+H2D (s)   : " << ((tm.count + tm.upload) / repeat)
                   << "  (the GPU figure comparable to CPU counting)\n";
         std::cout << "  cuda ctx init (s) : " << tm.cudaInit
                   << "  (excluded from the tuning time above)\n";
     }
+    if (tm.memRejected > 0)
+        std::cout << "    memory limit    : " << (tm.memRejected / repeat)
+                  << " candidate plans exceed omega = " << cal.omega / 1e9 << " GB\n";
     if (preCheck.reuse >= 0.0)
         std::cout << "    reorder check   : reuse " << preCheck.reuse << " (cutoff "
                   << cal.reuseCutoff << "), " << preCheck.seconds << " s, H2D "

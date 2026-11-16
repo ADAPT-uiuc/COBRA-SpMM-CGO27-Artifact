@@ -51,8 +51,11 @@ static std::chrono::steady_clock::time_point gFmtLast;
 #define FMT_MARK(i) do {} while (0)
 #endif
 
-static constexpr int kFmtMaxSeg = 32;
 static constexpr int kFmtWarps = 8;
+// Column segments are tagged per non-zero in 16 bits (0 = TC), and fmt_place keeps one
+// running base per (warp, segment) in shared memory: 48 KB / (8 warps * 4 B) segments.
+static constexpr int kFmtMaxSeg = 1536;
+typedef unsigned short fmt_seg_t;
 
 struct GpuFormat {
     // TC side (TCGroup)
@@ -143,7 +146,7 @@ __global__ void fmt_scatter(const int *ids, const float *vals, const int *row,
                             const int *act, const int *mapComp, const int *hist,
                             const int *blockId, long long nnz, int n, int BM, int BK,
                             int nseg, int thresh, int tile, float *tc,
-                            unsigned char *seg, int *cnt) {
+                            fmt_seg_t *seg, int *cnt) {
     long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (e >= nnz) return;
     int v = row[e], u = ids[e];
@@ -158,19 +161,20 @@ __global__ void fmt_scatter(const int *ids, const float *vals, const int *row,
         }
     }
     int s = u / tile;
-    seg[e] = (unsigned char)(s + 1);
+    seg[e] = (fmt_seg_t)(s + 1);
     atomicAdd(&cnt[(size_t)s * (n + 1) + v + 1], 1);
 }
 
 __global__ void fmt_place(const int *off, const int *ids, const float *vals,
-                          const unsigned char *seg, const int *segOff, const int *cnt,
+                          const fmt_seg_t *seg, const int *segOff, const int *cnt,
                           int n, int segments, int *cols, float *outv) {
-    __shared__ int base[kFmtWarps][kFmtMaxSeg];
+    extern __shared__ int fmt_base[];   // kFmtWarps x segments
     int wib = threadIdx.x >> 5, lane = threadIdx.x & 31;
+    int *base = fmt_base + wib * segments;
     int v = blockIdx.x * kFmtWarps + wib;
     if (v >= n) return;
     for (int s = lane; s < segments; s += 32)
-        base[wib][s] = segOff[s] + cnt[(size_t)s * (n + 1) + v];
+        base[s] = segOff[s] + cnt[(size_t)s * (n + 1) + v];
     __syncwarp();
     const unsigned lt = (1u << lane) - 1;
     for (int b = off[v]; b < off[v + 1]; b += 32) {
@@ -179,12 +183,12 @@ __global__ void fmt_place(const int *off, const int *ids, const float *vals,
         for (int s = 0; s < segments; s++) {
             unsigned m = __ballot_sync(0xffffffffu, mine == s + 1);
             if (mine == s + 1) {
-                int p = base[wib][s] + __popc(m & lt);
+                int p = base[s] + __popc(m & lt);
                 cols[p] = ids[e];
                 outv[p] = vals[e];
             }
             __syncwarp();
-            if (lane == 0) base[wib][s] += __popc(m);
+            if (lane == 0) base[s] += __popc(m);
             __syncwarp();
         }
     }
@@ -276,8 +280,8 @@ static GpuFormat formatOnGpu(const int *dOff, const int *dIds, const float *dVal
 
     FMT_MARK(4);
     const size_t noff = (size_t)f.segments * (n + 1);
-    unsigned char *seg;
-    FMT_CHECK(cudaMalloc(&seg, nnz));
+    fmt_seg_t *seg;
+    FMT_CHECK(cudaMalloc(&seg, nnz * sizeof(fmt_seg_t)));
     FMT_CHECK(cudaMalloc(&f.offsets, noff * sizeof(int)));
     FMT_CHECK(cudaMemset(f.offsets, 0, noff * sizeof(int)));
     fmt_scatter<<<grid(nnz), T>>>(dIds, dVals, row, act, mapComp, hist, blockId, nnz, n, BM,
@@ -303,7 +307,8 @@ static GpuFormat formatOnGpu(const int *dOff, const int *dIds, const float *dVal
     int *dSegOff;
     FMT_CHECK(cudaMalloc(&dSegOff, f.segments * sizeof(int)));
     FMT_CHECK(cudaMemcpy(dSegOff, segOff.data(), f.segments * sizeof(int), cudaMemcpyHostToDevice));
-    fmt_place<<<(n + kFmtWarps - 1) / kFmtWarps, kFmtWarps * 32>>>(
+    fmt_place<<<(n + kFmtWarps - 1) / kFmtWarps, kFmtWarps * 32,
+                kFmtWarps * f.segments * sizeof(int)>>>(
         dOff, dIds, dVals, seg, dSegOff, f.offsets, n, f.segments, f.cols, f.vals);
     FMT_CHECK(cudaGetLastError());
     FMT_CHECK(cudaDeviceSynchronize());

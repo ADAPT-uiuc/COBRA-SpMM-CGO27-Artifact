@@ -175,23 +175,21 @@ int main(int argc, char **argv) {
 
     bool tested = false;
 
+    // Back-to-back timing (2026-11-16), the way FlashSparse and SparseTIR time their kernels:
+    // the iterations are issued without host waits in between, and an event at each
+    // iteration boundary gives one call's GPU time. Timing each call alone on an idle GPU
+    // also counted the launch latency and the host round trip of the final wait (~6 us per
+    // call on the H100 NVL: ~15% of Pubmed's SpMM, negligible on the larger matrices).
+    std::vector<cudaEvent_t> evs(test_iterations + skip_iterations + 1);
+    for (auto &e : evs) cudaEventCreate(&e);
     for (int i = 0; i < test_iterations + skip_iterations; ++i) {
         // Record start
 
-        cudaEventRecord(start);
+        cudaEventRecord(evs[i]);   // end of iteration i-1, start of iteration i
         CUSPARSE_CHECK(cusparseSpMM(handle, CUSPARSE_OPERATION_NON_TRANSPOSE,
                         CUSPARSE_OPERATION_NON_TRANSPOSE, &alpha, matA,
                         matB, &beta, matC, CUDA_R_32F,
                         algCusp, dBuffer));
-        // Record stop
-        cudaEventRecord(stop);
-        cudaEventSynchronize(stop);
-        // Compute elapsed time for this run
-        float ms = 0.0f;
-        cudaEventElapsedTime(&ms, start, stop);
-        if (i > skip_iterations) {
-            times_arr.push_back(ms);
-        }
 
         if (!tested){
             cudaMemcpy(hCres, dC, M*N*sizeof(floatX), cudaMemcpyDeviceToHost);
@@ -293,6 +291,16 @@ int main(int argc, char **argv) {
 //             }
         }
     }
+    // Close the last iteration, then read the per-call times off the boundary events.
+    cudaEventRecord(evs[test_iterations + skip_iterations]);
+    cudaEventSynchronize(evs[test_iterations + skip_iterations]);
+    cudaCheck(cudaGetLastError());
+    for (int i = skip_iterations + 1; i < test_iterations + skip_iterations; ++i) {
+        float ms = 0.0f;
+        cudaEventElapsedTime(&ms, evs[i], evs[i + 1]);
+        times_arr.push_back(ms);
+    }
+    for (auto &e : evs) cudaEventDestroy(e);
 
     std::cout << "," << calc_mean(times_arr) << "," << calc_std(times_arr) << std::endl;
 

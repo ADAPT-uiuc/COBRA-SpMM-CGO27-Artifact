@@ -23,14 +23,7 @@ STYLE = [('CuSparse-A3', 'D', 'CuSparse A3'), ('CuSparse-A2', '*', 'CuSparse A2'
          ('SSpMM', '^', 'SSpMM'), ('FlashSparse', 's', 'FlashSparse'),
          ('SparseTIR', 'p', 'SparseTIR')]
 FP16_ONLY = {'SSpMM', 'FlashSparse', 'SparseTIR'}
-
-
-def pareto_filter(costs, runtimes):
-    pts = list(zip(costs, runtimes))
-    front = [p for i, p in enumerate(pts)
-             if not any(q[0] <= p[0] and q[1] <= p[1] and q != p
-                        for j, q in enumerate(pts) if i != j)]
-    return sorted(front)
+YLOG = True   # runtime axis in log scale (--ylinear for linear)
 
 
 def staircase(xs, ys):
@@ -41,12 +34,35 @@ def staircase(xs, ys):
     return np.array(sx), np.array(sy)
 
 
-def auto_log_ticks(all_x, n=3):
-    log_min = np.floor(np.log10(all_x.min()))
-    log_max = np.ceil(np.log10(all_x.max()))
-    while log_max - log_min < n - 1:
-        log_min -= 1
-    return np.logspace(log_min, log_max, num=n), log_min, log_max
+def log_limits(vals, frac=0.15, min_span=0.6):
+    """Axis limits (log10) fitted to the data: the data span plus `frac` of it on each side,
+    widened symmetrically to at least `min_span` decades."""
+    lo, hi = np.log10(np.min(vals)), np.log10(np.max(vals))
+    span = hi - lo
+    if span < min_span:
+        lo, hi, span = lo - (min_span - span) / 2, hi + (min_span - span) / 2, min_span
+    return lo - frac * span, hi + frac * span
+
+
+def log_ticks(lo, hi, n=3):
+    """Up to n 'nice' ticks (1, 2, 5 x 10^k; 1-9 x 10^k if those are too few) inside
+    [lo, hi] (log10), spread evenly in log space and kept off the edges."""
+    inner_lo, inner_hi = lo + 0.12 * (hi - lo), hi - 0.06 * (hi - lo)   # clear of the corner
+    for mults in ((1,), (1, 2, 5), tuple(range(1, 10))):
+        cand = [m * 10.0 ** k for k in range(int(np.floor(lo)) - 1, int(np.ceil(hi)) + 1)
+                for m in mults]
+        cand = sorted(c for c in cand if inner_lo <= np.log10(c) <= inner_hi)
+        if len(cand) >= 2:
+            break
+    if len(cand) > n:
+        idx = np.round(np.linspace(0, len(cand) - 1, n)).astype(int)
+        cand = [cand[i] for i in dict.fromkeys(idx)]
+    # The labels are rotated and long: keep ticks at least 30% of the axis apart.
+    out = []
+    for c in cand:
+        if not out or np.log10(c) - np.log10(out[-1]) >= 0.3 * (hi - lo):
+            out.append(c)
+    return out
 
 
 def panel(cobra, baselines, path):
@@ -54,8 +70,11 @@ def panel(cobra, baselines, path):
     red = sns.color_palette('Set1')[0]
     colors = sns.color_palette('tab10')
 
-    front = pareto_filter([p[1] for p in cobra.values()], [p[0] for p in cobra.values()])
-    xp = np.array([p[0] for p in front]); yp = np.array([p[1] for p in front])
+    # Every reported point (i)-(iii), by increasing RMSE (and decreasing time at equal RMSE).
+    # A point another one dominates is still shown, e.g. Myciel17/bf16 on the H100, where
+    # threshold 0's CSR plan (i) has the same RMSE as the faster TC plan of (ii)/(iii).
+    pts = sorted({(e, t) for t, e in cobra.values()}, key=lambda q: (q[0], -q[1]))
+    xp = np.array([p[0] for p in pts]); yp = np.array([p[1] for p in pts])
     sx, sy = staircase(xp, yp)
 
     fig, ax = plt.subplots(figsize=(2.5, 2.8))
@@ -65,22 +84,41 @@ def panel(cobra, baselines, path):
         ax.scatter(e, t, marker=marker, color=colors[i + 5], s=200 if marker == '*' else 110,
                    zorder=5, edgecolors='white', linewidths=0.8)
 
-    ax.set_xscale('log', base=10)
-    ticks, lo, hi = auto_log_ticks(np.concatenate([xp, [b[3][1] for b in baselines]]))
-    ax.set_xlim(10 ** lo, 10 ** hi)
-    ax.set_xticks(ticks)
     sci = lambda fmt: ticker.FuncFormatter(
         lambda v, _: format(v, fmt).replace('E-0', 'E-').replace('E+0', 'E+'))
+    xs = np.concatenate([xp, [b[3][1] for b in baselines]])
+    ys = np.concatenate([yp, [b[3][0] for b in baselines]])
+
+    # Both axes are fitted to the points, so they spread over the panel instead of
+    # clustering in a corner (whole-decade limits and a linear runtime axis squeezed
+    # most panels into a small region next to one slow baseline).
+    ax.set_xscale('log', base=10)
+    lo, hi = log_limits(xs)
+    ax.set_xlim(10 ** lo, 10 ** hi)
+    ax.xaxis.set_major_locator(ticker.FixedLocator(log_ticks(lo, hi)))
     ax.xaxis.set_major_formatter(sci('.0E'))
     ax.xaxis.set_minor_locator(ticker.NullLocator())
-    ax.yaxis.set_major_formatter(sci('.1E'))
-    ax.yaxis.set_major_locator(ticker.MaxNLocator(nbins=4))
+    if YLOG:
+        ax.set_yscale('log', base=10)
+        lo, hi = log_limits(ys)
+        ax.set_ylim(10 ** lo, 10 ** hi)
+        ax.yaxis.set_major_locator(ticker.FixedLocator(log_ticks(lo, hi)))
+        ax.yaxis.set_major_formatter(sci('.0E'))
+        ax.yaxis.set_minor_locator(ticker.NullLocator())
+        ax.set_ylabel('Runtime (ms, log)', fontsize=12, labelpad=0)
+    else:
+        span = max(ys.max() - ys.min(), 0.05 * ys.max())
+        ax.set_ylim(ys.min() - 0.15 * span, ys.max() + 0.15 * span)
+        ylo, yhi = ax.get_ylim()
+        ax.yaxis.set_major_locator(ticker.FixedLocator(
+            [t for t in ticker.MaxNLocator(nbins=3).tick_values(ylo, yhi)
+             if ylo + 0.06 * (yhi - ylo) <= t <= yhi - 0.06 * (yhi - ylo)]))
+        ax.yaxis.set_major_formatter(sci('.1E'))
+        ax.set_ylabel('Runtime (ms)', fontsize=12, labelpad=0)
     ax.set_xlabel('RMSE (log-scale)', fontsize=12, labelpad=0)
-    ax.set_ylabel('Runtime (ms)', fontsize=12, labelpad=0)
     ax.tick_params(axis='both', pad=0, labelsize=9, rotation=90)
     ax.tick_params(axis='x', rotation=45)
     ax.grid(False)
-    ax.margins(x=0.1, y=0.1)
     fig.tight_layout()
     fig.savefig(path, format='pdf', bbox_inches='tight', pad_inches=0)
     plt.close(fig)
@@ -117,8 +155,11 @@ def main():
     ap.add_argument('--h100', required=True)
     ap.add_argument('--a100')
     ap.add_argument('--out', required=True)
+    ap.add_argument('--ylinear', action='store_true', help='linear runtime axis')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
+    global YLOG
+    YLOG = not a.ylinear
 
     seen = set()
     for res, suffix, gpu in [(a.h100, '', 'H100'), (a.a100, '_a100', 'A100')]:

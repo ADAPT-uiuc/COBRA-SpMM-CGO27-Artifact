@@ -731,7 +731,10 @@ def bench_tc_spmm(g: dgl.DGLHeteroGraph, x: th.Tensor, mma_shape_str: str, c_ref
 
     # evaluate
     # print("tc-spmm time: {:.5f}ms".format(evaluator(*args).mean * 1000))
-    evaluator = f.time_evaluator(f.entry_name, tvm.cuda(0), number=1, repeat=num_iters)
+    # Each sample is the mean of 10 back-to-back calls (number=10), the way FlashSparse times
+    # its kernel, so the launch latency of a lone call on an idle GPU is not counted (COBRA
+    # artifact, 2026-11-16; before: number=1).
+    evaluator = f.time_evaluator(f.entry_name, tvm.cuda(0), number=10, repeat=num_iters)
     result = evaluator(*args)
     time_ms = result.mean * 1000.0
     std_ms = result.std * 1000.0

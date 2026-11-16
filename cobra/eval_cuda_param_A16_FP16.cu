@@ -853,17 +853,35 @@ int main(int argc, char **argv) {
 
     bool tested = false;
 
+    // Back-to-back timing (2026-11-16), the way FlashSparse and SparseTIR time their kernels:
+    // the iterations are issued without host waits in between, and an event at each
+    // iteration boundary gives one call's GPU time. Timing each call alone on an idle GPU
+    // also counted the launch latency and the host round trip of the final wait (~6 us per
+    // call on the H100 NVL: ~15% of Pubmed's SpMM, negligible on the larger matrices).
+    // A plan with TC blocks runs the TC kernel and the CSR kernels on two streams that
+    // overlap; a plan without runs the CSR kernels on the default stream, with no fork/join
+    // (each cross-stream dependency costs GPU time: ~10 us per call on Pubmed).
+    const bool dual = numDenseBlocks > 0;
+    cudaStream_t stream1 = 0, stream2 = nullptr;
+    cudaEvent_t done1, done2;
+    if (dual) { cudaStreamCreate(&stream1); cudaStreamCreate(&stream2); }
+    cudaEventCreateWithFlags(&done1, cudaEventDisableTiming);
+    cudaEventCreateWithFlags(&done2, cudaEventDisableTiming);
+    std::vector<cudaEvent_t> evs(test_iterations + skip_iterations + 1);
+    for (auto &e : evs) cudaEventCreate(&e);
     for (int i = 0; i < test_iterations + skip_iterations; ++i) {
         // Record start
 
-        cudaEventRecord(start);
+        cudaEventRecord(evs[i]);   // end of iteration i-1, start of iteration i
+        if (dual) {
+            cudaStreamWaitEvent(stream1, evs[i], 0);
+            cudaStreamWaitEvent(stream2, evs[i], 0);
+        }
 
-        cudaStream_t stream1, stream2;
 
         if (numDenseBlocks > 0){
             /// Tensor core dense executions
             // ------------------------------
-            cudaStreamCreate(&stream2);
 
             // Tensor maps (d_tma_map_A / d_tma_map_B) were built once before
             // the loop. Just launch the kernel with the device pointers.
@@ -881,7 +899,6 @@ int main(int argc, char **argv) {
 #endif
         }
 
-        cudaStreamCreate(&stream1);
 #if defined(BFLOAT16)
         if (degree_threshold > 2048) {
             for (int i = 0; i < segments; i++) {
@@ -973,10 +990,13 @@ int main(int argc, char **argv) {
         }
 #endif       
 
-        cudaStreamSynchronize(stream1);   
-        if (numDenseBlocks > 0){
-            cudaStreamSynchronize(stream2);   
-        }  
+        // Join both streams on the GPU (no host wait) before the merge.
+        if (dual) {
+            cudaEventRecord(done1, stream1);
+            cudaStreamWaitEvent(0, done1, 0);
+            cudaEventRecord(done2, stream2);
+            cudaStreamWaitEvent(0, done2, 0);
+        }
       
         if (numDenseBlocks > 0){
             dim3 gridDim_add(compRows);
@@ -987,33 +1007,6 @@ int main(int argc, char **argv) {
             inplace_addT_map<<<gridDim_add, blockDim_add>>>(dC, dCT, M, compRowsPad, mapRowsD);
         }
 
-        // Record stop
-        cudaEventRecord(stop);
-        cudaEventSynchronize(stop);
-
-        cudaCheck(cudaDeviceSynchronize());
-        cudaCheck(cudaGetLastError()); // Check for async errors during kernel run
-
-        // Release the per-iteration streams. They are created inside the timed
-        // region (their creation is part of the dual-stream cost this harness
-        // measures) but were never destroyed, so live streams accumulated for
-        // the whole run and made every subsequent cudaStreamCreate more
-        // expensive: the measured time drifted upward with the iteration count
-        // (Pubmed 0.052 ms at 10 iters -> 0.064 ms at 5000) and sat ~20 us per
-        // iteration above the truth. That is invisible on millisecond-scale
-        // kernels but inflated Pubmed by 55% and Arxiv by 11%. Destroying them
-        // here -- after the stop event, so outside the measurement, exactly as
-        // pareto_sweep.cu does -- makes this harness agree with pareto_sweep
-        // (Pubmed 0.0362 vs 0.0363 ms) and drops the run-to-run std ~1000x.
-        cudaStreamDestroy(stream1);
-        if (numDenseBlocks > 0) cudaStreamDestroy(stream2);
-        
-        // Compute elapsed time for this run
-        float ms = 0.0f;
-        cudaEventElapsedTime(&ms, start, stop);
-        if (i > skip_iterations) {
-            times_arr.push_back(ms);
-        }
 
 
         if (!tested){
@@ -1061,6 +1054,19 @@ int main(int argc, char **argv) {
 
         }
     }
+    // Close the last iteration, then read the per-call times off the boundary events.
+    cudaEventRecord(evs[test_iterations + skip_iterations]);
+    cudaEventSynchronize(evs[test_iterations + skip_iterations]);
+    cudaCheck(cudaGetLastError());
+    for (int i = skip_iterations + 1; i < test_iterations + skip_iterations; ++i) {
+        float ms = 0.0f;
+        cudaEventElapsedTime(&ms, evs[i], evs[i + 1]);
+        times_arr.push_back(ms);
+    }
+    for (auto &e : evs) cudaEventDestroy(e);
+    if (dual) { cudaStreamDestroy(stream1); cudaStreamDestroy(stream2); }
+    cudaEventDestroy(done1);
+    cudaEventDestroy(done2);
 
     // std::cout << "," << calc_mean(times_arr) << "," << calc_std(times_arr) << std::endl;
     std::cout << "," << calc_mean(times_arr) << "," << calc_std(times_arr) << std::endl;
