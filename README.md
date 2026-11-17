@@ -41,10 +41,12 @@ tables and numbers. A smoke test checks the installation in about two minutes.
 
 ### 2.1 Get the artifact and the dataset
 
+The code and the dataset are archived on Zenodo as one file:
+[10.5281/zenodo.24286800](https://doi.org/10.5281/zenodo.24286800).
+
 ```bash
-git clone https://github.com/ADAPT-uiuc/COBRA-SpMM-CGO27-Artifact.git
-cd COBRA-SpMM-CGO27-Artifact
-# Dataset: <ZENODO-DOI>. Unpack it into ./data (or anywhere, then pass --data DIR).
+tar xzf COBRA-SpMM-CGO27-Artifact-*.tar.gz      # about 29 GB unpacked
+cd COBRA-SpMM-CGO27-Artifact                     # the dataset is in ./data (elsewhere: --data DIR)
 ```
 
 The dataset holds the 8 sparse matrices of Table 5 as `.npy` files, COBRA's Louvain
