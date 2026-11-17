@@ -272,7 +272,7 @@ int main(int argc, char **argv) {
 
     // ============================ BCSR ============================
     // Block-CSR ("Block-Sparse"): R x C dense tiles, materialised whenever the
-    // tile holds >= 1 non-zero. Reviewer A-Q1 names this alongside ELL and COO.
+    // tile holds >= 1 non-zero.
     // The quantity that decides it is the FILL RATIO: stored entries / real
     // nnz. For power-law graphs with scattered column indices a tile is nearly
     // empty, so fill (and therefore work and traffic) grows ~linearly in C.

@@ -18,7 +18,6 @@ set(CMAKE_CXX_STANDARD 17)
 find_package(OpenMP REQUIRED)
 find_package(CUDAToolkit REQUIRED)
 
-# Same device and host flags as the builds behind the paper's numbers.
 add_compile_options(--expt-relaxed-constexpr --expt-extended-lambda --use_fast_math
                     -Xcompiler=-fopenmp -w -O3 -Xcompiler=-fPIE
                     -Xcompiler=-Wno-psabi -Xcompiler=-fno-strict-aliasing)

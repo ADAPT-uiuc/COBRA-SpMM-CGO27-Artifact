@@ -1,7 +1,7 @@
 # cobra-gala image: GALA's GCN with COBRA's kernels (Section 6.4). Contains the fp32 GALA
 # baseline (gala_tile_tir_op_sync) and the GCN with per-layer COBRA error budgets
-# (gala_cobra_gcn: bf16, gala_cobra_gcn_fp16: fp16). nvcc 13.0.88 and libtorch 2.11.0+cu130,
-# as in the paper's runs. GALA sources: gala/UPSTREAM_COMMIT.
+# (gala_cobra_gcn: bf16, gala_cobra_gcn_fp16: fp16). nvcc 13.0.88 and libtorch 2.11.0+cu130.
+# GALA sources: gala/UPSTREAM_COMMIT.
 # Build (from the repository root):
 #   docker build -f docker/cobra-gala.Dockerfile -t cobra-gala .
 FROM nvidia/cuda:13.0.1-devel-ubuntu22.04

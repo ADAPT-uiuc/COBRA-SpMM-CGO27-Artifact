@@ -1,7 +1,3 @@
-//
-// Created by damitha on 9/29/25.
-//
-
 #ifndef COBRA_SPMM_PREPROC_H
 #define COBRA_SPMM_PREPROC_H
 
@@ -80,7 +76,6 @@ void createBlocksP(int blockRows,
     int blockCount = 0;
     int blockCountGroups = 0;
 
-    // TODO: Allocating more to avoid another loop
     int* offsets_tc = (int *) aligned_alloc(64, (block_segmentsRows + 1) * sizeof(int));
     int* x_tc = (int *) aligned_alloc(64, block_segmentsRows * sizeof(int));
 
@@ -1366,9 +1361,7 @@ void createBlocksStripP(int blockRows,
     int blockCountGroups = 0;
 
     int stippedBlockSegmentRows = (nActive + blockRows - 1)/blockRows; 
-    // TODO: Create an array of vectors to store the 
 
-    // TODO: Allocating more to avoid another loop
     int* offsets_tc = (int *) aligned_alloc(64, (stippedBlockSegmentRows + 1) * sizeof(int));
     int* x_tc = (int *) aligned_alloc(64, stippedBlockSegmentRows * sizeof(int));
 
@@ -1457,7 +1450,6 @@ void createBlocksStripP(int blockRows,
                 }
                 localBlocks++;
             } else {
-                /// TODO this should be something separate
                 // iterate through all the values
                 for (iT v = vB; v < std::min(vB+blockRows, A_rows); v++) {
                     nT first_node_edge = A_offset_ptr[v];

@@ -479,7 +479,6 @@ void gSpMM_row_tiled_split(const SM *A, const DM *B, DM *out, Function aggregato
         dnT row_offset1 = (dnT) (v * B_cols + k_i);
         dvT *base1 = out_vals_ptr + row_offset1;
 
-        // TODO CHECK is adding temp always beneficial??
         //dvT tempArr[B_cols] = {0};
 #ifdef CCMP
         nT first_node_edge = A_offset_ptr[v_i];
@@ -567,7 +566,6 @@ void gSpMM_row_tiled_x_weight(const SM *A,
 
                 aggregator(base1, base2, A_val, B_cols);
             } else {
-                // TODO add this as separate task (pragma task?)
 #ifdef GEMM_MKL
                 cblas_sgemm(CblasRowMajor,
                             CblasNoTrans,
@@ -1241,7 +1239,6 @@ void gSpMM_row_tiled_p_weight_cts(const SM *A,
 }
 #endif // Remove to add the AUC parts back
 
-// TODO check if this is the same as gSpMM_row_tiled_split and remove one
 template<class DM, class SM, class Function>
 void gSpMM_slice_row_tiled(const SM *A, const DM *B, DM *out, Function aggregator,
                            GNOpTile<SM, DM> *tile_info,
@@ -1766,7 +1763,6 @@ void gSpMV(const SM *A, const DM *V, DM *out, Function aggregator) {
 
 #pragma omp parallel for
     for (iT v = 0; v < A_rows; v++) {
-        //TODO:The initial value of the accumulator might need to change if zero is not neutral element for the aggregator.
         vT accum = 0;
         dvT *V_node = V_vals_ptr + (dnT) v;
         for (nT e = A_offset_ptr[v]; e < A_offset_ptr[v + 1]; e++) {
@@ -2042,7 +2038,6 @@ void gSDDMM(const SM *A, const DM *M1, const DM *M2, SM *out, Function roperator
         nT first_node_edge = A_offset_ptr[v];
         nT last_node_edge = A_offset_ptr[v + 1];
 
-        // TODO check performance with an added parallel here
         // iterate over all edges (adjucent)
         for (nT e = first_node_edge; e < last_node_edge; e++) {
             vT A_val = A_vals_ptr[e];
@@ -3142,7 +3137,6 @@ void tile_jj_iip_i_j_kv_gn2(std::vector<SM *> adj_vec,
 #endif
 }
 
-// TODO have a better way of doing this than copying the function wholesale
 template<class SM, class DM>
 void tile_jj_iip_i_j_kv_sddvv(std::vector<SM *> adj_vec_inp,
                               DM *inp_dense,
@@ -3303,7 +3297,6 @@ void tile_ii_jj_i_j_kv(std::vector<SM *> adj_vec,
     typedef typename DM::vtype dvT;
 
     auto wsum_aggr = wsumAgg<dvT, vT, dnT>;
-    // TODO assume that all the column tile segments have the same number of rows
     auto nrows = adj_vec.at(0)->nrows();
 
 #ifdef LO_II_P
@@ -3557,7 +3550,6 @@ void tile_jj_iip_i_j_kv_p_weight(std::vector<SM *> adj_vec,
 //        {
     auto wsum_aggr = wsumAgg<dvT, vT, dnT>;
 
-    // TODO if you are going to reverse jj, then you need to add the -1 to the start not the end
 #ifdef REV_JJ
     for (diT j = adj_vec.size(); j > 0; j -= 1) {
 #else

@@ -1,7 +1,3 @@
-//
-// Created by damitha on 9/29/25.
-//
-
 #ifndef COBRA_SPMM_GRAPHGEN_H
 #define COBRA_SPMM_GRAPHGEN_H
 
@@ -13,8 +9,6 @@
 #include "../third_party/libnpy/npy.hpp"
 #include "mtx_io.h"
 
-// TODO rename this to generator and move to the utils folder or a 
-// separate generator folder (former is better since this won't really be a part of the work)
 
 template<class SM>
 void simpleGraph (int nrows, // rows in the graph (=columns)
@@ -105,7 +99,6 @@ void simpleGraph (int nrows, // rows in the graph (=columns)
 
     // Iterate the number of blocks per dim row-wise
     // Then iterate over each generation block type
-    // TODO For now just iterate in order 
     for (int ix = 0; ix < nBlocksPerDim; ix++){
         int local_nTC =  nTC;
         int local_nSpTC = nSpTC;
@@ -140,7 +133,6 @@ void simpleGraph (int nrows, // rows in the graph (=columns)
             }
         }
 
-        // // TODO: Create a singlular CSR block and then just run that
         // int remainingBlocks = nBlocksPerDim - nTC - nSpTC;
         // // Combine all the remianing units to create the long CSR blocks
         // auto newBlock = new CSRSimpleLongBlock(x, blockSize, remainingBlocks);

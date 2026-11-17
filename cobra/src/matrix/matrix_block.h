@@ -55,7 +55,6 @@ public:
     // Each row contains multiple metadata vals to make up the row, then more of that to make up the full matrix
     uint32_t* metadata_;
 
-    // TODO: Assume an even blocksize for now
     SpTCBlock(int ix, int iy, int blockSize): BlockBase(ix, iy, blockSize){
         data_ = (float *) aligned_alloc(64, ((blockSize/2) * blockSize) * sizeof(float));
         ids_ = (int *) aligned_alloc(64, ((blockSize/2) * blockSize) * sizeof(int));
@@ -101,14 +100,11 @@ public:
 };
 
 
-// TODO: Need to change this class to accept any CSR, not just the simple
 class CSRSimpleBlock: public CSRBlock {
 public:
     // Non-zero positions of the block
     int skipBlockVals_;
 
-    // TODO: Assume an even blocksize for now
-    // TODO: Eventually move skipBlockVals to somewhere else
     CSRSimpleBlock(int ix, int iy, int blockSize, int skipBlockVals): CSRBlock(ix, iy, blockSize){
         data_ = (float *) aligned_alloc(64, ((blockSize - 1 + skipBlockVals) / skipBlockVals) * sizeof(float));
         ids_ = (int *) aligned_alloc(64, ((blockSize - 1 + skipBlockVals) / skipBlockVals) * sizeof(int));
@@ -132,14 +128,12 @@ public:
     }
 };
 
-// TODO: Need to change this class to accept any CSR, not just the simple
 class CSRSimpleLongBlock: public CSRBlock {
 public:
     // Non-zero positions of the block
     int skipBlockVals_;
     int mergedYBlocks_;
 
-    // TODO: Assume an even blocksize for now
     CSRSimpleLongBlock(int ix, int iy, int blockSize, int skipBlockVals, int mergedYBlocks): CSRBlock(ix, iy, blockSize){
         data_ = (float *) aligned_alloc(64, ((blockSize - 1 + skipBlockVals) / skipBlockVals) * mergedYBlocks * sizeof(float));
         ids_ = (int *) aligned_alloc(64, ((blockSize - 1 + skipBlockVals) / skipBlockVals) * mergedYBlocks * sizeof(int));

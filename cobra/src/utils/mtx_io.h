@@ -61,18 +61,15 @@ public:
         if (getFileSuffix(filename) == "mtx") {
             return readMM();
         }
-        // TODO: other formats
         return IO_INFO::SUCCESS;
     }
 
-    // TODO Sande
     IO_INFO readMtxFast(std::string filename) {
         filename_ = filename;
         mtx_name_ = getMtxName(filename);
         if (getFileSuffix(filename) == "mtx") {
             return readMM();
         }
-        // TODO: other formats
         return IO_INFO::SUCCESS;
     }
 

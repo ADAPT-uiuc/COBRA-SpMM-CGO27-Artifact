@@ -12,7 +12,6 @@
 template<class dvT, class vT, class dnT>
 inline void wsumAgg(dvT *accum, dvT *to_add, vT weight, dnT length) {
     //Weighted sum aggregator.
-    // TODO try moving the aggregator, to a variable and then writing back once it's finished
 #ifdef LO_K_P
 #pragma omp parallel for schedule(static)
     for (dnT jj = 0; jj < length; jj+=16) {
@@ -33,7 +32,6 @@ inline void wsumAgg(dvT *accum, dvT *to_add, vT weight, dnT length) {
 template<class dvT, class vT, class dnT>
 inline void wsumAgg2(dvT *accum, dvT *to_add, vT weight, dnT length) {
     //Weighted sum aggregator.
-    // TODO try moving the aggregator, to a variable and then writing back once it's finished
 #pragma omp simd
     for (dnT j = 0; j < length; j++) {
         accum[j] += weight * to_add[j];
@@ -43,7 +41,6 @@ inline void wsumAgg2(dvT *accum, dvT *to_add, vT weight, dnT length) {
 template<class dvT, class vT, class dnT>
 inline void wsumAgg2_undir(dvT *accum, dvT *to_add, dnT length) {
     //Weighted sum aggregator.
-    // TODO try moving the aggregator, to a variable and then writing back once it's finished
 #pragma omp simd
     for (dnT j = 0; j < length; j++) {
         accum[j] += to_add[j];

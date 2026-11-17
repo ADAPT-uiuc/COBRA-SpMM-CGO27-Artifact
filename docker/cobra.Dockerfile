@@ -1,5 +1,5 @@
 # COBRA image: COBRA's kernels, tuner, calibration and Louvain reordering, the cuSPARSE
-# baseline, and the scripts that run them. nvcc 13.0.88 / cuSPARSE 12.6.3, as in the paper's runs.
+# baseline, and the scripts that run them. nvcc 13.0.88 / cuSPARSE 12.6.3.
 # Build (from the repository root):
 #   docker build -f docker/cobra.Dockerfile -t cobra .                      # H100 (sm_90a)
 #   docker build -f docker/cobra.Dockerfile -t cobra \

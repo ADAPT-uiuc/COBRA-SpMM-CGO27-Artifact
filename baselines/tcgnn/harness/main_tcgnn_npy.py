@@ -9,8 +9,8 @@ GALA and FlashSparse harnesses read:
     Lab.npy      int64   [nrows, 1]
     TnMsk.npy / VlMsk.npy / TsMsk.npy   int32 [nrows, 1]
 
-Derived from the main_tcgnn_dgl.py that produced the paper's TC-GNN numbers.
-Only the loader differs: those runs read Reddit through dgl.data.RedditDataset
+Derived from TC-GNN's main_tcgnn_dgl.py. Only the loader differs: that script
+reads Reddit through dgl.data.RedditDataset
 and ogbn-products through ogb's DglNodePropPredDataset, with
 dgl.add_self_loop(dgl.remove_self_loop(g)).  The npy directories already hold
 exactly that graph -- same edge set (self-loops included), features, labels and

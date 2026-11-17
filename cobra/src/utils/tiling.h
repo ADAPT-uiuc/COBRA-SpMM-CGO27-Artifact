@@ -7,7 +7,6 @@
 
 #include <random>
 
-// TODO -  This WILL work with CSR, but not sure of others at the moment
 // Tiling for Sparse + Dense matrix operations
 template<class SM, class DM>
 struct GNOpTile {
@@ -217,7 +216,6 @@ std::vector<SM *> tiling_adj_rows(SM *src,
 }
 
 // Need to produce this for BOTH input and output
-// TODO could make an unordered version of this? i.e. running parallely and adding as completed
 template<class SM>
 void ord_col_tiling_torch(std::vector<typename SM::itype> &col_breakpoints,
                           typename SM::ntype* offset_ptr,
@@ -549,7 +547,6 @@ void inplace_sample_graph_ab(SM* src, int sample_size, int ra, int rb){
 
 #ifdef PT_0
 // Need to produce this for BOTH input and output
-// TODO could make an unordered version of this? i.e. running parallely and adding as completed
 template<class SM>
 void ord_col_tiling(std::vector<typename SM::itype> &col_breakpoints,
                     std::vector<SM *> &res,
@@ -575,8 +572,6 @@ void ord_col_tiling(std::vector<typename SM::itype> &col_breakpoints,
     auto copy_offsets = (nT *) aligned_alloc(64, (src->nrows() + 1) * sizeof(nT));
     memcpy(copy_offsets, src->offset_ptr(), (src->nrows() + 1) * sizeof(nT));
 
-    // TODO might be able to parallelize this section if you try to find the values per row?
-    //  But would still have an issue if col seg is empty. => Do DCSC?
     for (iT nth_tile = 0; nth_tile < col_breakpoints.size() - 1; nth_tile++) {
         iT j_start = col_breakpoints.at(nth_tile);
         iT j_end = col_breakpoints.at(nth_tile + 1);
@@ -708,7 +703,6 @@ void ord_col_tiling(std::vector<typename SM::itype> &col_breakpoints,
 
 #ifdef PT_1
 // Need to produce this for BOTH input and output
-// TODO could make an unordered version of this? i.e. running parallely and adding as completed
 template<class SM>
 void ord_col_tiling(std::vector<typename SM::itype> &col_breakpoints,
                     std::vector<SM *> &res,
@@ -731,8 +725,6 @@ void ord_col_tiling(std::vector<typename SM::itype> &col_breakpoints,
     iT *src_ids_ptr = src->ids_ptr();
     vT *src_vals_ptr = src->vals_ptr();
 
-    // TODO might be able to parallelize this section if you try to find the values per row?
-    //  But would still have an issue if col seg is empty. => Do DCSC?
     for (iT nth_tile = 0; nth_tile < col_breakpoints.size() - 1; nth_tile++) {
         SM *new_adj = new SM();
         temp_res.push_back(new_adj);
@@ -952,7 +944,6 @@ void ord_col_tiling(std::vector<typename SM::itype> &col_breakpoints,
 //        std::vector<nT> new_offset_ptr_vec;
 //        std::vector<iT> new_rows_vec;
 //
-//        // TODO figure out a way to improve the speed here (Blelloch?)
 //        new_offset_ptr_vec.push_back(0);
 //#ifdef DBG_PT2
 //        start_time = get_time();
@@ -1311,8 +1302,6 @@ void ord_col_tiling_SPADE(std::vector<typename SM::itype> &col_breakpoints,
     iT *src_ids_ptr = src->ids_ptr();
     vT *src_vals_ptr = src->vals_ptr();
 
-    // TODO might be able to parallelize this section if you try to find the values per row?
-    //  But would still have an issue if col seg is empty. => Do DCSC?
     for (iT nth_tile = 0; nth_tile < col_breakpoints.size() - 1; nth_tile++) {
         SM *new_adj = new SM();
         temp_res.push_back(new_adj);
@@ -1396,7 +1385,6 @@ void ord_col_tiling_SPADE(std::vector<typename SM::itype> &col_breakpoints,
 }
 
 // Need to produce this for BOTH input and output
-// TODO could make an unordered version of this? i.e. running parallely and adding as completed
 template<class SM>
 void ord_col_tiling_AU(std::vector<typename SM::itype> &col_breakpoints,
                        std::vector<SM *> &res,
@@ -1525,7 +1513,6 @@ void ord_col_tiling_AU(std::vector<typename SM::itype> &col_breakpoints,
 }
 
 
-// TODO try to add this to the other tiling? (These create a very high replication of code)
 // padded column tiling
 template<class SM>
 void ord_col_tiling_static_padding(std::vector<typename SM::itype> &col_breakpoints,
@@ -1551,7 +1538,6 @@ void ord_col_tiling_static_padding(std::vector<typename SM::itype> &col_breakpoi
     iT *src_ids_ptr = src->ids_ptr();
     vT *src_vals_ptr = src->vals_ptr();
 
-    // TODO you can parallelize / tile this as well
 
     for (iT nth_tile = 0; nth_tile < col_breakpoints.size() - 1; nth_tile++) {
 //        std::cerr << nth_tile << std::endl;

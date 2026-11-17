@@ -1436,7 +1436,6 @@ extern "C" __global__ void __launch_bounds__(256)
 // }
 
 
-// /// TODO: Work on the bf16 versions of vld
 // extern "C" __global__ void __launch_bounds__(256)
 //     default_function_kernel256_bf16_vld(__nv_bfloat16 *__restrict__ C,
 //                                         int *__restrict__ J_indptr_data,

@@ -61,6 +61,84 @@ def staircase(f):
     return xs, ys
 
 
+def plot_fronts(sf, cf, path):
+    """Linear axes, with the runtime axis broken where the points have a gap.
+
+    The runtimes of both fronts cluster in a narrow band (Reddit: 4.2-4.9 ms) plus a few
+    high-precision points far above it (11.5-13.3 ms). One linear or log axis squeezes the
+    band into a line; breaking the axis at the largest gap gives the band most of the height
+    and still shows every point.
+    """
+    sns.set_theme(style='whitegrid', font_scale=1.1)
+    pal = sns.color_palette('Set1')
+    ts = sorted(t for _, t in sf + cf)
+    ratios = [b / a for a, b in zip(ts, ts[1:])]
+    k = max(range(len(ratios)), key=ratios.__getitem__) if ratios else 0
+    broken = bool(ratios) and ratios[k] > 1.5
+    if broken:
+        fig, (top, bot) = plt.subplots(2, 1, figsize=(6, 1.6), sharex=True,
+                                       gridspec_kw=dict(height_ratios=[1, 2.6], hspace=0.08))
+        axes = (top, bot)
+    else:
+        fig, bot = plt.subplots(figsize=(6, 1.6))
+        top, axes = bot, (bot,)
+    for ax in axes:
+        ax.plot(*staircase(sf), color=pal[0], lw=1.8, zorder=3)
+        ax.plot(*staircase(cf), color=pal[1], lw=1.8, ls=(0, (4, 2)), zorder=3)
+        ax.scatter(*zip(*sf), marker='o', s=26, color=pal[0], edgecolors='white',
+                   linewidths=0.6, zorder=4)
+        ax.scatter(*zip(*cf), marker='D', s=26, facecolors='white', edgecolors=pal[1],
+                   linewidths=1.3, zorder=5)
+        ax.tick_params(axis='both', pad=1, labelsize=11)
+        ax.yaxis.set_minor_locator(plt.NullLocator())
+    es = [e for e, _ in sf + cf]
+    pad = 0.03 * (max(es) - min(es))
+    bot.set_xlim(min(es) - pad, max(es) + pad)
+    if broken:
+        def span(vals, pad):
+            a, b = min(vals), max(vals)
+            d = (b - a) * pad or 0.05 * a
+            return a - d, b + d
+        top.set_ylim(*span(ts[k + 1:], 0.15))
+        bot.set_ylim(*span(ts[:k + 1], 0.08))
+        top.yaxis.set_major_locator(plt.FixedLocator([round(sum(top.get_ylim()) / 2)]))  # one tick: the panel is short
+        bot.yaxis.set_major_locator(plt.MaxNLocator(nbins=4, steps=[1, 2, 5, 10]))
+        top.spines['bottom'].set_visible(False)
+        bot.spines['top'].set_visible(False)
+        top.tick_params(bottom=False)
+        cut = dict(marker=[(-1, -0.5), (1, 0.5)], markersize=8, linestyle='none', color='k',
+                   mec='k', mew=1, clip_on=False)
+        top.plot([0, 1], [0, 0], transform=top.transAxes, **cut)
+        bot.plot([0, 1], [1, 1], transform=bot.transAxes, **cut)
+        # One label centred on both panels, placed just left of the widest tick label
+        # (fig.supylabel sits at the figure edge, far from short labels such as "13").
+        bot.set_ylabel('Runtime (ms)', fontsize=12)
+        fig.canvas.draw()
+        r = fig.canvas.get_renderer()
+        left = min(t.get_window_extent(r).x0 for ax in axes
+                   for t in ax.get_yticklabels() if t.get_text())
+        x = bot.transAxes.inverted().transform((left - 4, 0))[0]
+        y_mid = bot.transAxes.inverted().transform(
+            (0, (top.get_window_extent(r).y1 + bot.get_window_extent(r).y0) / 2))[1]
+        bot.yaxis.set_label_coords(x, y_mid)
+        bot.yaxis.label.set_va('bottom')
+    else:
+        bot.set_ylabel('Runtime (ms)', fontsize=12, labelpad=2)
+    bot.set_xlabel('RMSE', fontsize=12, labelpad=1)
+    from matplotlib.lines import Line2D
+    handles = [Line2D([], [], color=pal[0], lw=1.8, marker='o', ms=5, mec='white',
+                      label='Pareto front'),
+               Line2D([], [], color=pal[1], lw=1.8, ls=(0, (4, 2)), marker='D', ms=5,
+                      mfc='white', mec=pal[1], mew=1.3, label='COBRA')]
+    # In the top panel (or the upper right of a single panel), clear of the dense band.
+    top.legend(handles=handles, loc='upper right', ncol=2, framealpha=0.9, fontsize=10,
+               edgecolor='none', borderaxespad=0.2, handlelength=2.4, columnspacing=1.2)
+    if not broken:
+        fig.tight_layout()
+    fig.savefig(path, format='pdf', bbox_inches='tight', pad_inches=0.02)
+    plt.close(fig)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--results', required=True)
@@ -78,23 +156,7 @@ def main():
     if not cpts or not spts:
         raise SystemExit(f"need the {a.graph} sweep in {a.sweep} and its cobra_curve.csv rows")
     sf, cf = front(spts), front(cpts)
-    sns.set_theme(style='whitegrid', font_scale=1.1)
-    pal = sns.color_palette('Set1')
-    fig, ax = plt.subplots(figsize=(6, 2))
-    ax.plot(*staircase(sf), color=pal[0], linewidth=2.5, label='Pareto front', zorder=3)
-    ax.plot(*staircase(cf), color=pal[1], linewidth=2.5, label='COBRA', zorder=3, linestyle='-.')
-    ax.scatter(*zip(*sf), color=pal[0], s=30, zorder=4, edgecolors='white', linewidths=0.8)
-    ax.scatter(*zip(*cf), color=pal[1], s=30, zorder=4, edgecolors='white', linewidths=0.8)
-    ax.set_xlabel('RMSE', fontsize=12, labelpad=0)
-    ax.set_ylabel('Runtime (ms)', fontsize=12, labelpad=0)
-    ax.tick_params(axis='both', pad=0, labelsize=12)
-    ax.grid(False)
-    ax.margins(x=0.05, y=0.05)
-    ax.legend(loc='upper right', framealpha=0.8, fontsize=11)
-    fig.tight_layout()
-    fig.savefig(os.path.join(a.out, 'pareto_eval.pdf'), format='pdf', bbox_inches='tight',
-                pad_inches=0)
-    plt.close(fig)
+    plot_fronts(sf, cf, os.path.join(a.out, 'pareto_eval.pdf'))
 
     # --- gap ---
     cfg = read_csv(os.path.join(cobra_dir, 'cobra_eval_tuned_configs.csv')) or []
@@ -125,6 +187,33 @@ def main():
                f"- Smallest: {min(gaps):.3f} ({best_g})"]
         if a.graph in per_graph:
             md.append(f"- {a.graph}: largest {max(per_graph[a.graph]):.3f}")
+
+    # Every plan on the tuner's curve (what Fig. 9 draws), not only the three reported points:
+    # the figures the paper quotes (Sec. 6.5 and the observations).
+    md += ['', '## Every point on the tuner curve (what Fig. 9 shows)', '',
+           '| Graph | Points | Geo-mean | Largest | at RMSE |', '|---|---|---|---|---|']
+    all_gaps, all_worst = [], {}
+    for g in FIG_GRAPHS:
+        pts = cache.setdefault(g, sweep_points(a.sweep, g))
+        gg = []
+        for r in curve:
+            if r['graph'] != g or not pts:
+                continue
+            e, t = float(r['rmse']), float(r['time_ms'])
+            cand = [pt for pe, pt in pts if pe <= e * (1 + RMSE_PRINT_TOL)]
+            if cand:
+                gg.append((t / min(cand), e))
+        if not gg:
+            continue
+        w = max(gg)
+        all_gaps += [x for x, _ in gg]; all_worst[g] = w[0]
+        md.append(f"| {g} | {len(gg)} | {gmean([x for x, _ in gg]):.3f}x | {w[0]:.3f}x | {w[1]:.4g} |")
+    if all_gaps:
+        wg = max(all_worst, key=all_worst.get)
+        md += ['', f"- Geo-mean over all {len(all_gaps)} curve points: {gmean(all_gaps):.3f}",
+               f"- Largest: {all_worst[wg]:.3f} ({wg})"]
+        if a.graph in all_worst:
+            md.append(f"- {a.graph}: largest {all_worst[a.graph]:.3f}")
     with open(os.path.join(a.out, 'pareto_gap.md'), 'w') as fh:
         fh.write('\n'.join(md) + '\n')
     print('\n'.join(md))

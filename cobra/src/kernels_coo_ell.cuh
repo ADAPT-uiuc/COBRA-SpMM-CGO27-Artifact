@@ -1,7 +1,7 @@
 #pragma once
 // Alternative CUDA-core (non-Tensor-Core) SpMM kernels for the COO and ELL
 // sparse formats, provided as a direct comparison point to the CSR kernel used
-// on COBRA's CUDA-core residue (see paper A-Q1 / rebuttal: CSR vs ELL/COO/BSR).
+// on COBRA's CUDA-core residue.
 //
 // All kernels mirror the CSR fp16 vectorized-load kernel
 // (`default_function_kernel256_fp16_vld` in kernels.cu):

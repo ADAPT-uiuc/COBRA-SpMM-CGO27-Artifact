@@ -116,7 +116,6 @@ public:
     // Each row contains multiple metadata vals to make up the row, then more of that to make up the full matrix
     uint32_t* metadata_;
 
-    // TODO: Assume an even blocksize for now
     SpTCGroup(int* ix, int* iy, int* offsets, int blockSizeX, int blockSizeY, int numBlocks, int numBlockGroups): GroupBase(ix, iy, offsets, blockSizeX, blockSizeY, numBlocks, numBlockGroups){
         data_ = (float *) aligned_alloc(64, ((long long)(blockSizeY/2) * blockSizeX * numBlocks) * sizeof(float));
         ids_ = (int *) aligned_alloc(64, ((long long)(blockSizeY/2) * blockSizeX * numBlocks) * sizeof(int));

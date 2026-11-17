@@ -1,6 +1,6 @@
 #pragma once
 // --------------------------------------------------------------------------
-// BCSR (Block-CSR / "Block-Sparse") SpMM, for reviewer A-Q1.
+// BCSR (Block-CSR / "Block-Sparse") SpMM, for the format comparison (eval_csr_formats).
 //
 // A is stored as R x C dense blocks. A block is materialised if it holds at
 // least one non-zero, and then ALL R*C entries are stored, zeros included.

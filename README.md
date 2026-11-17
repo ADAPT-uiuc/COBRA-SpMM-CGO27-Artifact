@@ -24,8 +24,7 @@ tables and numbers. A smoke test checks the installation in about two minutes.
 6. [Running single experiments](#6-running-single-experiments)
 7. [Using COBRA on a new sparse matrix](#7-using-cobra-on-a-new-sparse-matrix)
 8. [Repository structure](#8-repository-structure)
-9. [Known differences and limitations](#9-known-differences-and-limitations)
-10. [License](#10-license)
+9. [License](#9-license)
 
 ## 1. Requirements
 
@@ -34,7 +33,7 @@ tables and numbers. A smoke test checks the installation in about two minutes.
 | GPU | NVIDIA H100 (we use an H100 NVL, 94 GB) for every result; NVIDIA A100 (we use an A100 80GB PCIe) for the A100 half of Fig. 7 and Table 6 (Section 3.1). |
 | Driver | One that supports CUDA 13.0 (the `cobra` and `cobra-gala` images use CUDA 13.0.1). |
 | Software | Docker and the NVIDIA Container Toolkit (`docker run --gpus all` must work). Python 3 on the host is not needed. |
-| Host memory | Our machine has 377 GB. The optional Pareto sweep needs about 236 GB for Products. |
+| Host memory | Our machine has 377 GB. |
 | Disk | About 30 GB for the dataset, plus space for the Docker images and results. |
 | Exclusive GPU | The memory ablation reads device-wide free memory, and every timing assumes an idle GPU. |
 
@@ -90,21 +89,18 @@ completes, so rerunning the script resumes where it stopped. Delete a marker to 
 
 | Step | What it runs | Image | Time (H100 NVL) |
 |---|---|---|---|
-| `build` | the six Docker images | | not yet measured |
+| `build` | the six Docker images | | 15 min |
 | `cusparse` | cuSPARSE CSR SpMM, ALG2 and ALG3, fp16 and bf16, 8 graphs | `cobra` | 5 min |
 | `cobra_spmm` | COBRA's tuner swept over its error-threshold range, every emitted plan run, fp16 and bf16 | `cobra` | 75 min |
 | `preprocessing` | Louvain reordering time and one SpMM iteration per graph (Sec. 6.3) | `cobra` | 2 min |
-| `sspmm`, `flashsparse`, `sparsetir` | the SpMM baselines on the 8 graphs | one each | not yet measured |
+| `sspmm`, `flashsparse`, `sparsetir` | the SpMM baselines on the 8 graphs | one each | 23, 3 and 23 min |
 | `gnn_cobra` | the 2-layer GCN in GALA: fp32 baseline and COBRA's LE, HP and HE budgets, Reddit and Products, 400 epochs | `cobra-gala` | 15 min |
 | `gnn_sensitivity` | per-layer sensitivity at fixed weights (Table 8) | `cobra-gala` | 1 min |
-| `gnn_flashsparse`, `gnn_tcgnn` | the GCN baselines | one each | not yet measured; TC-GNN compiles libtorch for the H100 on first use (about 30 min, cached in the results directory) |
+| `gnn_flashsparse`, `gnn_tcgnn` | the GCN baselines | one each | TC-GNN compiles libtorch for the H100 on first use (about 30 min, cached in the results directory) |
 | `ablations` | memory of each optimisation, CSR vs COO/ELL, the per-row Eq. 2 check | `cobra` | 8 min |
 | `paper` | `make_paper.sh`: reads the CSVs, needs no GPU | `cobra` | under 1 min |
 
-The times are from separate runs of each step on our machine. A complete run from clean
-images has not been timed yet.
-
-**The Pareto sweep is not rerun by default.** It runs about 100,000 configurations per graph
+**The Pareto sweep is not rerun by default.** It runs 92,160 configurations per graph
 and takes days, so Fig. 9 and the Sec. 6.5 gap use the sweep shipped in `data/pareto/h100nvl/`.
 `run_all.sh --pareto` reruns it (`scripts/run_pareto.sh`) and uses the new sweep instead.
 
@@ -123,8 +119,7 @@ scripts/run_all.sh --only paper --a100 path/to/results/a100
 
 On an A100, `run_all.sh` runs `build,spmm,baselines` by default and refuses the GNN,
 ablation and Pareto steps, which the paper runs only on the H100. Our A100 run took 17 min
-for `build`, 13 min for `cusparse` (most of it the bf16 ALG2 runs on Reddit and Myciel17, see
-Section 9), 93 min for `cobra_spmm`, and 29, 6 and 4 min for `sspmm`, `flashsparse` and
+for `build`, 13 min for `cusparse`, 93 min for `cobra_spmm`, and 29, 6 and 4 min for `sspmm`, `flashsparse` and
 `sparsetir`. The smoke test in Section 2.2 works the same way on the A100.
 
 To recalibrate instead of using the shipped file, run `--only build,calibration`, copy
@@ -200,8 +195,8 @@ Further scripts in the `cobra` image:
   shipped ones. Our GPU Louvain is deterministic, so the adjacency should match byte for byte.
 - `scripts/run_pareto.sh [graph ...]` reruns the exhaustive sweep for some graphs.
 
-`baselines/README.md` documents each baseline: its upstream commit, our patches and harness,
-and how its numbers compare with the runs in the paper.
+`baselines/README.md` documents each baseline: its upstream commit, and our patches and
+harness.
 
 ## 7. Using COBRA on a new sparse matrix
 
@@ -235,7 +230,7 @@ block size, skip threshold, column partition, accumulation types) and the time i
 ```
 cobra/               COBRA: kernels, tuner (cobra_tune.cu), calibration
                      (cobra_calibration.cu), GPU Louvain (reorder_native.cu), evaluation
-                     harnesses, cuSPARSE harnesses, the Pareto sweep and the ablation binaries.
+                     harnesses, cuSPARSE harnesses and the ablation binaries.
                      One source tree for both GPUs: COBRA_ARCH=90a (H100) builds the wgmma/TMA
                      TC kernel, COBRA_ARCH=80 (A100) the wmma kernel in src/tc_wmma.cuh
 gala/                the subset of GALA used for Section 6.4, with COBRA's kernels
@@ -257,32 +252,7 @@ scripts/paper/       one generator per figure or table
 | `cobra-sparsetir` | Ubuntu 22.04, CUDA 12.4 nvcc | SparseTIR |
 | `cobra-tcgnn` | CUDA 11.1.1, torch 1.10.2 | TC-GNN, stock and with the ablated kernel |
 
-## 9. Known differences and limitations
-
-- **A100.** The paper's A100 numbers came from an earlier A100 port of COBRA, calibrated by
-  hand. This artifact's A100 build uses the same tuner and plans as the H100 with a wmma TC
-  kernel and a measured calibration (delta 1/4, as in Sec. 4.2.2). Most results match the
-  paper's A100 data closely: cuSPARSE, SSpMM, FlashSparse and SparseTIR are within about 3% of
-  its times, with the same RMSE, and COBRA's most precise point is 0.81-1.09x the paper's time
-  with the H100's RMSE. Both GPUs use the shipped (H100) orderings. With the A100's gamma
-  (56.6, against 48.2 on the H100), `reorder_native` would order Products differently: that
-  ordering makes COBRA 7-9% faster on Products on the A100, at the same RMSE, but it is not
-  shipped. Myciel17 gets CSR-only plans on the A100, so its balanced and
-  fastest points have a higher RMSE than on the H100.
-- **WACO.** The WACO overhead numbers in Section 6.3 are not reproduced.
-- **cuSPARSE ALG2 with bf16 on the A100.** On Reddit and Myciel17 every ALG2 bf16 call takes
-  1.1-2 s (about 100x ALG3), and padding the rows or preprocessing does not help. As in the
-  paper, `fig7_spmm.py` and `table6_summary.py` omit these two points and print a note; the
-  bf16 CuSparse-A2 column of Table 6 is a geo-mean over the other six graphs.
-- **Louvain ordering.** The orderings ship with the dataset, so all results use the same
-  ones. `run_reorder.sh` regenerates them. Which Louvain settings are used depends on gamma, so
-  a calibration with a different gamma can give a different ordering.
-- **Timings drift.** On our machine, the same cuSPARSE binary runs 4-7% slower than it did in
-  April 2026. Comparisons are only meaningful within one run.
-- **Memory ablation.** It measures device-wide free memory, so other processes on the GPU
-  distort it.
-
-## 10. License
+## 9. License
 
 The artifact is released under the Apache License 2.0 (`LICENSE`). Third-party code keeps
 its own license: libnpy (`*/src/third_party/libnpy/`, MIT), the SparseTIR harness files

@@ -1,6 +1,3 @@
-//
-// Created by damitha on 6/6/22.
-//
 #include "../src/utils/mtx_io.h"
 #include "../src/utils/threading_utils.h"
 
@@ -460,8 +457,6 @@ void writeSM_mtx(SM *adj, std::string &out_path) {
     iT *adj_ids_ptr = adj->ids_ptr();
 
     out_mtx << adj_nrows << " " << adj_ncols << " " << adj_nvals << "\n";
-    // TODO remember that this iT index is 1 less than the index for the mtx file.
-    //  i.e. you need to add 1
     for (iT v = 0; v < adj_nrows; v++) {
         for (nT e = adj_offset_ptr[v]; e < adj_offset_ptr[v + 1]; e++) {
             iT u = adj_ids_ptr[e];

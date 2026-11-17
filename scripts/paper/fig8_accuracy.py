@@ -2,7 +2,7 @@
 """Fig. 8: test accuracy over epochs on Reddit (run_gnn.sh logs).
 
 Default (the paper's figure): the fp32 original (GALA) and the four bf16 per-layer LE/HE
-combinations, per epoch over epochs 15-99, in the style of the paper's plotting notebook.
+combinations, per epoch over epochs 15-99.
 
 --hp: instead the four bf16 LE/HP combinations over all epochs, as 20-epoch means, with the
 early epochs and the low-accuracy band squeezed so the converged region is readable
@@ -72,8 +72,12 @@ def paper_figure(results, out_dir):
     ax.set_ylabel('Accuracy', fontsize=12, labelpad=4)
     ax.grid(True, which='major', linestyle='--', linewidth=0.6, color='gray', alpha=0.8)
     ax.set_axisbelow(True)
-    ax.margins(x=0, y=0)
-    ax.legend(loc='lower right', framealpha=0.8, fontsize=11)
+    ax.margins(x=0, y=0.03)
+    # Two columns in the empty band below curve (4), so no curve is covered and the
+    # figure keeps the paper's size.
+    ax.legend(loc='lower right', ncol=2, frameon=True, framealpha=0.9, edgecolor='none',
+              fontsize=9, handlelength=2.0, columnspacing=0.9, labelspacing=0.2,
+              borderaxespad=0.3, handletextpad=0.4, borderpad=0.3)
     fig.tight_layout()
     out = os.path.join(out_dir, 'accuracy_reddit.pdf')
     fig.savefig(out, format='pdf', bbox_inches='tight', pad_inches=0)

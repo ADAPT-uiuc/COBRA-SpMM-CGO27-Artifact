@@ -15,8 +15,6 @@
 // OOM boundary (Reddit ~block_density 1830, ~94GB) is reachable & testable.
 // If you are debugging a materialization-size / OOM issue, this widening is the
 // relevant change. Mirror in group_block_bf16.h and preprocessing.h (vals_tc).
-// TODO: SpTCGroup::initSimple per-block index arithmetic below is still int;
-//       audit it too if the 2:4 SpTC path is exercised at this scale.
 // ============================================================================
 
 class GroupBase {
@@ -127,7 +125,6 @@ public:
     // Each row contains multiple metadata vals to make up the row, then more of that to make up the full matrix
     uint32_t* metadata_;
 
-    // TODO: Assume an even blocksize for now
     SpTCGroup(int* ix, int* iy, int* offsets, int blockSizeX, int blockSizeY, int numBlocks, int numBlockGroups): GroupBase(ix, iy, offsets, blockSizeX, blockSizeY, numBlocks, numBlockGroups){
         data_ = (float *) aligned_alloc(64, ((long long)(blockSizeY/2) * blockSizeX * numBlocks) * sizeof(float));      // 64-bit: see NOTE
         ids_ = (int *) aligned_alloc(64, ((long long)(blockSizeY/2) * blockSizeX * numBlocks) * sizeof(int));

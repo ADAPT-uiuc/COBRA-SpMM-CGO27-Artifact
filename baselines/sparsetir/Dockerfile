@@ -1,7 +1,6 @@
 # SparseTIR baseline: TC SpMM (m16n16k16), fp16 in and out, N=256.
-# Upstream SparseTIR at 9b3f8436d, which is byte-identical (src/, include/, python/) to the
-# copy at ADAPT-uiuc/tla sparse/sparsetir that produced the paper's numbers. The conda
-# environment is that copy's exported environment.yml, which also supplies CUDA 11.6.
+# Upstream SparseTIR at 9b3f8436d. The conda environment (environment.yml) also supplies
+# CUDA 11.6.
 # libcuda is the environment's stub at build time (TVM searches lib64/stubs, so it is
 # linked there); the NVIDIA runtime mounts the real
 # driver library into the container when it runs.
@@ -42,7 +41,7 @@ RUN test -f /opt/SparseTIR/build/libtvm.so && test -f /opt/SparseTIR/build/libtv
 
 # TVM compiles the CUDA it generates with whichever nvcc is first on PATH. The env's CUDA
 # 11.6 cannot target sm_90, and CUDA >= 12.8 headers define htanh, which TVM 0.9 also
-# emits. CUDA 12.4 reproduces the paper's numbers (Pubmed RMSE identical, time -1.1%).
+# emits. CUDA 12.4 compiles it.
 COPY --from=nvidia/cuda:12.4.1-devel-ubuntu22.04 /usr/local/cuda-12.4 /usr/local/cuda-12.4
 ENV PATH=/usr/local/cuda-12.4/bin:${PATH}
 

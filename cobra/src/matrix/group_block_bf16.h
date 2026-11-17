@@ -102,7 +102,6 @@ public:
     // Each row contains multiple metadata vals to make up the row, then more of that to make up the full matrix
     uint32_t* metadata_;
 
-    // TODO: Assume an even blocksize for now
     SpTCGroupbf16(int* ix, int* iy, int* offsets, int blockSizeX, int blockSizeY, int numBlocks, int numBlockGroups): GroupBasebf16(ix, iy, offsets, blockSizeX, blockSizeY, numBlocks, numBlockGroups){
         data_ = (__nv_bfloat16 *) aligned_alloc(64, ((long long)(blockSizeY/2) * blockSizeX * numBlocks) * sizeof(__nv_bfloat16));  // 64-bit: see NOTE
         ids_ = (int *) aligned_alloc(64, ((long long)(blockSizeY/2) * blockSizeX * numBlocks) * sizeof(int));

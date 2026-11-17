@@ -16,7 +16,7 @@ COPY sspmm_eval.patch /opt/cobra/
 RUN git clone https://github.com/xuezy-mmi/SSpMM.git && cd SSpMM && \
     git checkout ${SSPMM_COMMIT} && git apply /opt/cobra/sspmm_eval.patch
 
-# Upstream has no Hopper Makefile; derive one from the Ada one, as in UPSTREAM_NOTES.md.
+# Upstream has no Hopper Makefile; derive one from the Ada one.
 WORKDIR /opt/SSpMM/SSpMM
 RUN mkdir -p bin out data && \
     if [ "$ARCH" = hopper ]; then \

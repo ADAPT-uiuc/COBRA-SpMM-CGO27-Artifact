@@ -175,7 +175,7 @@ int main(int argc, char **argv) {
 
     bool tested = false;
 
-    // Back-to-back timing (2026-11-16), the way FlashSparse and SparseTIR time their kernels:
+    // Back-to-back timing, the way FlashSparse and SparseTIR time their kernels:
     // the iterations are issued without host waits in between, and an event at each
     // iteration boundary gives one call's GPU time. Timing each call alone on an idle GPU
     // also counted the launch latency and the host round trip of the final wait (~6 us per

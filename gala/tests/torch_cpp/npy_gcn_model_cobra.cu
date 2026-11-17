@@ -9,8 +9,7 @@
 //      that with segments > 1 only the last column segment survived.
 //
 //   2. COBRA's error knob is exposed: rows with degree < degree_threshold
-//      accumulate in 16 bits, the rest in fp32 (Algorithm 2's cudaAcc, ported
-//      from COBRA-SpMM/src/kernels.cu:1684 / :1838).
+//      accumulate in 16 bits, the rest in fp32 (Algorithm 2's cudaAcc).
 //
 //   3. Each layer takes its own budget at run time (--budgets n1,n2).
 //
@@ -103,11 +102,10 @@ typedef DenseMatrix<ind1_t, ind2_t, mask_t> DB;
 typedef CSRCMatrix<ind1_t, ind2_t, val_t> SM;
 
 // wgmma / TMA machinery, SMem, tc<> (fp32 accumulator), allocate_tensorMap.
-// Copied verbatim from COBRA-SpMM/src/pareto_kernels_acc32.cuh.
 #include "../../src/tc/pareto_kernels_acc32.cuh"
 #if defined(COBRA_FP16)
 // tc_a16 (16-bit accumulator). Shares SMem / warpgroup_* with the acc32 header
-// and exists only for fp16. Copied from COBRA-SpMM/src/pareto_kernels_acc16.cuh.
+// and exists only for fp16.
 #include "../../src/tc/pareto_kernels_acc16.cuh"
 #endif
 // transpose_map_cvt, inplace_addT_map_f32 (fp32 TC-partial merge).
@@ -216,7 +214,7 @@ static double underflow_fraction(const torch::Tensor &t)
 // Helper kernels COBRA has but GALA's kernels.cu does not
 // ---------------------------------------------------------------------------
 
-// From COBRA-SpMM/src/kernels.cu:2340. Gathers the active rows of B (indexed by
+// Gathers the active rows of B (indexed by
 // mapR) and writes them transposed into a colFact-strided buffer.
 template <typename T>
 __global__ void transpose_map_g(const T *in, T *out, int m, int n, int colFact,
@@ -233,7 +231,7 @@ __global__ void transpose_map_g(const T *in, T *out, int m, int n, int colFact,
     }
 }
 
-// From COBRA-SpMM/src/kernels.cu:2363/:2372. 64-bit n: the materialized TC
+// 64-bit n: the materialized TC
 // block buffer can exceed INT_MAX at low TC thresholds.
 __global__ void f32_to_x_kernel_g(const float *in, floatX *out, long long n)
 {
@@ -244,7 +242,7 @@ __global__ void f32_to_x_kernel_g(const float *in, floatX *out, long long n)
     }
 }
 
-// From COBRA-SpMM/src/kernels.cu:222. 16-bit merge, used with the 16-bit TC
+// 16-bit merge, used with the 16-bit TC
 // accumulator, whose partial gains nothing from an fp32 buffer.
 template <typename T>
 __global__ void __launch_bounds__(256)
@@ -263,8 +261,7 @@ __global__ void __launch_bounds__(256)
 // 16-bit CSR SpMM with a per-row accumulator split
 // ---------------------------------------------------------------------------
 
-// Ported from COBRA-SpMM/src/kernels.cu:1684 (bf16) and :1838 (fp16),
-// specialised to a_val == 1: the caller does adj.set_all(1) and applies GCN
+// COBRA's CSR kernels (bf16 and fp16), specialised to a_val == 1: the caller does adj.set_all(1) and applies GCN
 // normalisation outside the kernel, so every stored matrix value is exactly
 // one. Multiplying by one is exact in both branches, so dropping the multiply
 // is bit-identical to COBRA's general form.

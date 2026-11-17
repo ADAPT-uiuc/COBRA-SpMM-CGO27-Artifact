@@ -785,7 +785,6 @@ int main(int argc, char **argv) {
     cudaCheck(cudaDeviceSynchronize());
     // printMemoryUsage();
     cudaCheck(cudaDeviceSynchronize());
-    // TODO: You need to transfer each val, col, and offsets for each block
     cudaCheck(cudaMalloc((void**)&dA, nsvals*sizeof(floatX)));
 
     cudaCheck(cudaMalloc((void**)&dATC, tcDataSize*sizeof(floatX)));
@@ -829,7 +828,6 @@ int main(int argc, char **argv) {
 
 
     
-    // TODO add conversion kernels based on the evaluation type
 
     cudaCheck(cudaDeviceSynchronize());
     cudaCheck(cudaGetLastError());
@@ -857,7 +855,6 @@ int main(int argc, char **argv) {
     f32_to_fp16_kernel<<<(K*N+255)/256, 256>>>(dB32, dB, K*N);
     f32_to_fp16_kernel<<<(M*N+255)/256, 256>>>(dC32, dC, M*N);  
 #endif    
-    // TODO need to change this if you're going for some other N value
     if (compCols > 0){
         transpose_map<<<compCols, 256>>>(dB, dBT, compCols, N, NUMK4BL, mapColsD);
         // transpose_fact<<<compCols, 256>>>(dB, dBT, compCols, N, NUMK4BL);
@@ -901,7 +898,7 @@ int main(int argc, char **argv) {
 
     bool tested = false;
 
-    // Back-to-back timing (2026-11-16), the way FlashSparse and SparseTIR time their kernels:
+    // Back-to-back timing, the way FlashSparse and SparseTIR time their kernels:
     // the iterations are issued without host waits in between, and an event at each
     // iteration boundary gives one call's GPU time. Timing each call alone on an idle GPU
     // also counted the launch latency and the host round trip of the final wait (~6 us per

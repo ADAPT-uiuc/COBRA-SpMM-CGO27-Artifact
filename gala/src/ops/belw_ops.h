@@ -20,7 +20,6 @@ inline vT wsum(vT val1, vT val2, dvT weight){
 
 template<class vT>
 inline vT div(vT val1, vT val2){
-    // TODO SAND do we need to add zero checks here?
     return val1/val2;
 }
 

@@ -1,7 +1,3 @@
-//
-// Created by damitha on 9/29/25.
-//
-
 #ifndef COBRA_SPMM_PREPROC_H
 #define COBRA_SPMM_PREPROC_H
 
@@ -773,7 +769,6 @@ void createBlocksStrip(int blockRows,
 
 
 // ---------------------------------------------------------------------------
-// Ported verbatim from COBRA-SpMM/src/utils/preprocessing.h:1006-1231 (2026-09-14).
 // The OpenMP strip blocker every current COBRA binary uses. GALA's own
 // createBlocksStrip above has the same signature but a different internal
 // structure, so it is left untouched rather than assumed equivalent.
