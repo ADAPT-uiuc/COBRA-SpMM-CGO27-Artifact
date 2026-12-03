@@ -135,7 +135,7 @@ recomputes the Louvain orderings, and `baselines/README.md` describes each basel
 
 ## 7. Adding a new sparse matrix
 
-**Format.** A matrix is a directory under `data/` holding two NumPy files of type `uint32`:
+A matrix is a directory under `data/` holding two NumPy files of type `uint32`:
 
 - `Adj_src.npy`: the number of rows, the number of columns, then the row index of each non-zero
 - `Adj_dst.npy`: the column index of each non-zero, in the same order
@@ -150,39 +150,15 @@ np.save('data/my_matrix/Adj_src.npy', np.concatenate([[n, n], A.row]).astype(np.
 np.save('data/my_matrix/Adj_dst.npy', A.col.astype(np.uint32))
 ```
 
-**Preparation.** `add_matrix.sh` checks the files, writes the dense input `hB.npy` and the fp32
-result `hC.npy` that every system uses (256 columns, the same generator as for the paper's
-matrices), and computes COBRA's Louvain ordering into `data/louvain/my_matrix/`. It needs the
-dataset mounted read-write:
+`add_matrix.sh` then writes the dense input and fp32 result that every system uses, and COBRA's
+Louvain ordering. `--graphs` runs the SpMM steps on any list of matrices, and the results are in
+`results/my_run/spmm/`:
 
 ```bash
 docker run --rm --gpus all --user $(id -u):$(id -g) -v $PWD/data:/data \
     cobra bash scripts/add_matrix.sh my_matrix
-```
-
-**Scripted runs.** `--graphs` runs the SpMM steps (cuSPARSE, COBRA's tuner curve and its three
-points, and the SSpMM, FlashSparse and SparseTIR baselines) on a list of matrices, given by
-directory name, or by paper label for the paper's matrices:
-
-```bash
 scripts/run_all.sh --graphs "my_matrix Reddit" --results results/my_run
 ```
-
-The results are in `results/my_run/spmm/` with the schema of Section 4, labelled by directory
-name. The figures and tables of the paper cover only its 8 matrices. Inside the image, the
-single-experiment scripts take the same list from `COBRA_GRAPHS`
-(`-e COBRA_GRAPHS="my_matrix"`).
-
-**Tuning by hand.** Inside the `cobra` image:
-
-```bash
-$BUILD_DIR/cobra_tune /data/my_matrix/ 0.01 --reordered /data/louvain/my_matrix/ \
-    --calib $COBRA_CALIB --prec fp16
-```
-
-`cobra_tune` takes the error threshold (0 is the most precise, `inf` the fastest), prints the
-plan it selects, and prints the command that runs it. On a GPU other than the H100 NVL and the
-A100, first recalibrate with `scripts/run_calibration.sh` and pass the file it writes as `--calib`.
 
 ## 8. Repository structure
 
