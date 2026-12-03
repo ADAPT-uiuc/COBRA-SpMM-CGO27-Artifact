@@ -140,13 +140,11 @@ recomputes the Louvain orderings, and `baselines/README.md` describes each basel
 - `Adj_src.npy`: the number of rows, the number of columns, then the row index of each non-zero
 - `Adj_dst.npy`: the column index of each non-zero, in the same order
 
-The matrix must be square, and its non-zeros sorted by row, then by column. Every non-zero is
-treated as 1. The 8 matrices of the paper include a self-loop on every row (Table 5); add them
-if your matrix is a graph and you want the same setting. For example, from a SciPy matrix `A`:
+For example, from a SciPy matrix `A`:
 
 ```python
 import numpy as np, scipy.sparse as sp
-A = sp.csr_matrix(A); A.sort_indices(); A = A.tocoo()      # sorted by row, then column
+A = sp.csr_matrix(A); A.sort_indices(); A = A.tocoo()
 n = A.shape[0]
 np.save('data/my_matrix/Adj_src.npy', np.concatenate([[n, n], A.row]).astype(np.uint32))
 np.save('data/my_matrix/Adj_dst.npy', A.col.astype(np.uint32))
