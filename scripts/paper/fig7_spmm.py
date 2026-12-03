@@ -26,6 +26,16 @@ STYLE = [('CuSparse-A3', 'D', 5, 'CuSparse A3'), ('CuSparse-A2', '*', 6, 'CuSpar
          ('SSpMM', '^', 7, 'SSpMM'), ('FlashSparse', 's', 8, 'FlashSparse'),
          ('SparseTIR', 'p', 9, 'SparseTIR')]
 FP16_ONLY = {'SSpMM', 'FlashSparse', 'SparseTIR'}
+# Drawn hollow: ALG2 takes the same time with and without preprocessing, so the A2-Pre marker
+# lands on the A2 one; hollow, it leaves A2 visible.
+HOLLOW = {'CuSparse-A2-Pre'}
+
+
+def marker_kw(name, marker, color):
+    kw = dict(marker=marker, s=200 if marker == '*' else 110)
+    if name in HOLLOW:
+        return dict(kw, facecolors='none', edgecolors=color, linewidths=1.6)
+    return dict(kw, color=color, edgecolors='white', linewidths=0.8)
 YLOG = True   # runtime axis in log scale (--ylinear for linear)
 
 
@@ -84,8 +94,7 @@ def panel(cobra, baselines, path):
     ax.plot(sx, sy, color=red, linewidth=2.5, zorder=3)
     ax.scatter(xp, yp, color=red, s=90, zorder=4, edgecolors='white', linewidths=0.8)
     for name, marker, ci, _label, (t, e) in baselines:
-        ax.scatter(e, t, marker=marker, color=colors[ci], s=200 if marker == '*' else 110,
-                   zorder=5, edgecolors='white', linewidths=0.8)
+        ax.scatter(e, t, zorder=6 if name in HOLLOW else 5, **marker_kw(name, marker, colors[ci]))
 
     sci = lambda fmt: ticker.FuncFormatter(
         lambda v, _: format(v, fmt).replace('E-0', 'E-').replace('E+0', 'E+'))
@@ -135,9 +144,7 @@ def legend(names, path):
     ax.plot([], [], color=red, linewidth=2.5, marker='o', markersize=6, label='COBRA')
     for name, marker, ci, label in STYLE:
         if name in names:
-            ax.scatter([], [], marker=marker, color=colors[ci],
-                       s=200 if marker == '*' else 110, edgecolors='white', linewidths=0.8,
-                       label=label)
+            ax.scatter([], [], label=label, **marker_kw(name, marker, colors[ci]))
     handles, labels = ax.get_legend_handles_labels()
     plt.close(fig)
     fig, ax = plt.subplots(figsize=(5, 3))
