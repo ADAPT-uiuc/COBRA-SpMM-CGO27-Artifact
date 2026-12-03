@@ -70,7 +70,7 @@ so a rerun resumes where it stopped; delete a marker to redo a step. `--only` se
 | `paper` | the figures, tables and numbers (no GPU) | 1 min |
 
 Fig. 9 and the Sec. 6.5 gap use the shipped sweep in `data/pareto/h100nvl/`. Rerunning it
-(92,160 configurations per graph) takes days; `run_all.sh --pareto` does so.
+(99,840 configurations per graph) takes days; `run_all.sh --pareto` does so.
 
 ### 3.1 A100
 
