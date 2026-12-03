@@ -75,7 +75,7 @@ Fig. 9 and the Sec. 6.5 gap use the shipped sweep in `data/pareto/h100nvl/`. Rer
 ### 3.1 A100
 
 The A100 half of Fig. 7 and Table 6 comes from a second run on an A100, from the same archive.
-There, `run_all.sh` builds COBRA for sm_80 and runs only the SpMM experiments (about 2.7 h).
+There, `run_all.sh` builds COBRA for sm_80 and runs only the SpMM experiments (about 3 h).
 Copy its results to the H100 machine and add them to the figures:
 
 ```bash
