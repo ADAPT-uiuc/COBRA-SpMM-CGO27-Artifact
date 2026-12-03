@@ -168,10 +168,11 @@ int main(int argc, char **argv) {
 
     cudaCheck(cudaMalloc(&dBuffer, bufferSize));
 
-    // One-time preprocessing of the sparse matrix for this algorithm, outside the timed
-    // loop (COBRA's formatting is likewise excluded from its SpMM times). Its time goes to
-    // stderr.
-    {
+    // With a third argument "pre": one-time preprocessing of the sparse matrix for this
+    // algorithm (cusparseSpMM_preprocess), outside the timed loop, as COBRA's formatting is
+    // excluded from its SpMM times. Its time goes to stderr. Without it, the SpMM runs on the
+    // CSR as is.
+    if (argc > 3 && std::string(argv[3]) == "pre") {
         cudaEvent_t p0, p1;
         cudaEventCreate(&p0); cudaEventCreate(&p1);
         cudaEventRecord(p0);

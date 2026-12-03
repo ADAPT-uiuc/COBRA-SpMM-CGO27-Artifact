@@ -18,10 +18,13 @@ import seaborn as sns
 
 from common import FIG_GRAPHS, load_spmm
 
-# Marker per baseline; the colour index follows the paper's figure (tab10, offset 5).
-STYLE = [('CuSparse-A3', 'D', 'CuSparse A3'), ('CuSparse-A2', '*', 'CuSparse A2'),
-         ('SSpMM', '^', 'SSpMM'), ('FlashSparse', 's', 'FlashSparse'),
-         ('SparseTIR', 'p', 'SparseTIR')]
+# Marker and tab10 colour per baseline (the first five as in the submitted paper). The
+# preprocessed cuSPARSE variants share their algorithm's marker in another colour.
+STYLE = [('CuSparse-A3', 'D', 5, 'CuSparse A3'), ('CuSparse-A2', '*', 6, 'CuSparse A2'),
+         ('CuSparse-A3-Pre', 'D', 0, 'CuSparse A3 (pre.)'),
+         ('CuSparse-A2-Pre', '*', 1, 'CuSparse A2 (pre.)'),
+         ('SSpMM', '^', 7, 'SSpMM'), ('FlashSparse', 's', 8, 'FlashSparse'),
+         ('SparseTIR', 'p', 9, 'SparseTIR')]
 FP16_ONLY = {'SSpMM', 'FlashSparse', 'SparseTIR'}
 YLOG = True   # runtime axis in log scale (--ylinear for linear)
 
@@ -80,14 +83,14 @@ def panel(cobra, baselines, path):
     fig, ax = plt.subplots(figsize=(2.5, 2.8))
     ax.plot(sx, sy, color=red, linewidth=2.5, zorder=3)
     ax.scatter(xp, yp, color=red, s=90, zorder=4, edgecolors='white', linewidths=0.8)
-    for i, (name, marker, _label, (t, e)) in enumerate(baselines):
-        ax.scatter(e, t, marker=marker, color=colors[i + 5], s=200 if marker == '*' else 110,
+    for name, marker, ci, _label, (t, e) in baselines:
+        ax.scatter(e, t, marker=marker, color=colors[ci], s=200 if marker == '*' else 110,
                    zorder=5, edgecolors='white', linewidths=0.8)
 
     sci = lambda fmt: ticker.FuncFormatter(
         lambda v, _: format(v, fmt).replace('E-0', 'E-').replace('E+0', 'E+'))
-    xs = np.concatenate([xp, [b[3][1] for b in baselines]])
-    ys = np.concatenate([yp, [b[3][0] for b in baselines]])
+    xs = np.concatenate([xp, [b[4][1] for b in baselines]])
+    ys = np.concatenate([yp, [b[4][0] for b in baselines]])
 
     # Both axes are fitted to the points, so they spread over the panel instead of
     # clustering in a corner (whole-decade limits and a linear runtime axis squeezed
@@ -130,9 +133,9 @@ def legend(names, path):
     colors = sns.color_palette('tab10')
     fig, ax = plt.subplots()
     ax.plot([], [], color=red, linewidth=2.5, marker='o', markersize=6, label='COBRA')
-    for i, (name, marker, label) in enumerate(STYLE):
+    for name, marker, ci, label in STYLE:
         if name in names:
-            ax.scatter([], [], marker=marker, color=colors[i + 5],
+            ax.scatter([], [], marker=marker, color=colors[ci],
                        s=200 if marker == '*' else 110, edgecolors='white', linewidths=0.8,
                        label=label)
     handles, labels = ax.get_legend_handles_labels()
@@ -140,7 +143,7 @@ def legend(names, path):
     fig, ax = plt.subplots(figsize=(5, 3))
     ax.axis('off')
     leg = ax.legend(handles, labels, loc='center', framealpha=0.9, fontsize=11, frameon=True,
-                    edgecolor='#cccccc', facecolor='white', ncol=6)
+                    edgecolor='#cccccc', facecolor='white', ncol=len(handles))
     with warnings.catch_warnings():   # the bbox below crops to the legend anyway
         warnings.simplefilter('ignore', UserWarning)
         fig.tight_layout(pad=0.2)
@@ -172,13 +175,13 @@ def main():
                 if cobra is None:
                     print(f"  skip {g} {prec}{suffix}: no COBRA result"); continue
                 bl = []
-                for name, marker, label in STYLE:
+                for name, marker, ci, label in STYLE:
                     if prec == 'bf16' and name in FP16_ONLY:
                         continue
                     v = d['baselines'].get(name, {}).get((g, prec))
                     if v is None:
                         print(f"  {g} {prec}{suffix}: no {name} result"); continue
-                    bl.append((name, marker, label, v)); seen.add(name)
+                    bl.append((name, marker, ci, label, v)); seen.add(name)
                 panel(cobra, bl, os.path.join(a.out, f'main_{g}_{prec}{suffix}.pdf'))
     legend(seen, os.path.join(a.out, 'pareto_legend.pdf'))
     print(f"wrote Fig. 7 panels and pareto_legend.pdf to {a.out}")

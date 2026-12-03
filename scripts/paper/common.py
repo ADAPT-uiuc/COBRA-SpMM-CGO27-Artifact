@@ -3,7 +3,9 @@
 A results directory holds one GPU's runs, one sub-directory per system and image:
 
     <results>/spmm/cobra/cobra_eval_tuned.csv    run_spmm.sh     (cobra image)
-    <results>/spmm/cobra/cusparse_eval.csv       run_cusparse.sh (cobra image)
+    <results>/spmm/cobra/cusparse_eval.csv       run_cusparse.sh (cobra image): ALG2/ALG3 on the
+                                                 CSR as is (a2, a3) and after
+                                                 cusparseSpMM_preprocess (a2_pre, a3_pre)
     <results>/spmm/sspmm/sspmm.csv               sspmm image
     <results>/spmm/flashsparse/flashsparse.csv   flashsparse image (SpMM mode)
     <results>/spmm/sparsetir/sparsetir.csv       sparsetir image
@@ -49,8 +51,10 @@ def _index(rows, algo=None):
 # Baseline points the paper leaves out (Sec. 6.3, "anomalously high runtimes"):
 # {(gpu, baseline): {(graph, preci), ...}}. On the A100, cuSPARSE ALG2 bf16 takes about
 # 1.1-1.4 s per iteration on Reddit and Myciel17 (every iteration, not a single stall; ALG3
-# takes 23 ms), so Fig. 7 (26) and (29) and Table 6 omit those two points.
-OMITTED = {('A100', 'CuSparse-A2'): {('Reddit', 'bf16'), ('Myciel17', 'bf16')}}
+# takes 23 ms), with or without cusparseSpMM_preprocess, so Fig. 7 (26) and (29) and
+# Table 6 omit those two points.
+OMITTED = {('A100', 'CuSparse-A2'): {('Reddit', 'bf16'), ('Myciel17', 'bf16')},
+           ('A100', 'CuSparse-A2-Pre'): {('Reddit', 'bf16'), ('Myciel17', 'bf16')}}
 
 
 def load_spmm(res_dir, gpu=None):
@@ -78,8 +82,11 @@ def load_spmm(res_dir, gpu=None):
     base = {}
     cus = read_csv(os.path.join(spmm, 'cobra', 'cusparse_eval.csv'))
     if cus is not None:
-        base['CuSparse-A2'] = _index(cus, 'a2')
-        base['CuSparse-A3'] = _index(cus, 'a3')
+        for name, algo in [('CuSparse-A2', 'a2'), ('CuSparse-A3', 'a3'),
+                           ('CuSparse-A2-Pre', 'a2_pre'), ('CuSparse-A3-Pre', 'a3_pre')]:
+            pts = _index(cus, algo)
+            if pts:
+                base[name] = pts
     for name, path, algo in [('SSpMM', 'sspmm/sspmm.csv', SSPMM_ALGO),
                              ('FlashSparse', 'flashsparse/flashsparse.csv', FLASHSPARSE_ALGO),
                              ('SparseTIR', 'sparsetir/sparsetir.csv', None)]:

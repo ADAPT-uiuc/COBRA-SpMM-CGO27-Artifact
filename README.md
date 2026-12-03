@@ -59,7 +59,7 @@ so a rerun resumes where it stopped; delete a marker to redo a step. `--only` se
 | Step | What it runs | Time (H100 NVL) |
 |---|---|---|
 | `build` | the six Docker images | 15 min |
-| `cusparse` | cuSPARSE ALG2 and ALG3, fp16 and bf16 | 5 min |
+| `cusparse` | cuSPARSE ALG2 and ALG3, fp16 and bf16, each on the CSR as is and after `cusparseSpMM_preprocess` | 10 min |
 | `cobra_spmm` | COBRA's tuner over its error-threshold range, running every plan it emits | 75 min |
 | `preprocessing` | reordering time and SpMM time per graph (Sec. 6.3) | 2 min |
 | `sspmm`, `flashsparse`, `sparsetir` | the SpMM baselines | 23, 3 and 23 min |
@@ -101,8 +101,11 @@ quotes and the rows they come from.
 | Sec. 6.6, appendix | `numbers/sec66_numbers.md`, `figures/breakdown-rd.pdf`, `tables/tableA_formats.tex` | `sec66_appendix.py` |
 
 The raw results are in `results/<gpu>/spmm/<system>/` and `results/<gpu>/gnn/<system>/`.
-Every SpMM result uses the schema `graph,preci,algo,pre,err,time,std` (times in ms, `err` is
-the RMSE against the fp32 result), and every system uses the same dense input `hB.npy`.
+Every SpMM result uses the schema `graph,preci,algo,pre,err,time,std` (times in ms, `pre` in
+seconds, `err` is the RMSE against the fp32 result), and every system uses the same dense input
+`hB.npy`. In `cusparse_eval.csv`, `a2_pre` and `a3_pre` are ALG2 and ALG3 after
+`cusparseSpMM_preprocess` (CuSparse-A2-Pre and -A3-Pre in Fig. 7 and Table 6); their
+preprocessing is not part of the time, like the formatting of every other system.
 
 ## 5. Checking the results
 
