@@ -7,6 +7,9 @@ GPU_TAG     h100nvl or a100: selects configs/<tag>/ and expected/<tag>/
 BUILD_DIR   the CMake build directory holding the COBRA executables
 COBRA_CALIB calibration file the tuner reads
 OUT_DIR     where results are written
+COBRA_GRAPHS  the graphs to run (default: the paper's 8), space-separated; each entry is a
+            paper label (Reddit) or the directory name of another matrix, which is then also its
+            label (the baselines label their results the same way)
 """
 import os
 
@@ -18,7 +21,7 @@ COBRA_CALIB = os.environ.get('COBRA_CALIB', f'/opt/cobra/configs/{GPU_TAG}/cobra
 OUT_DIR = os.environ.get('OUT_DIR', '/results')
 
 # The 8 evaluation graphs (paper label -> dataset directory name), in the paper's order.
-GRAPHS = [
+PAPER_GRAPHS = [
     ('Pubmed', 'PubmedGraphDataset'),
     ('Myciel17', 'mycielskian17'),
     ('Arxiv', 'ogbn-arxiv'),
@@ -28,6 +31,17 @@ GRAPHS = [
     ('Products', 'ogbn-products'),
     ('LiveJournal', 'com-LiveJournal'),
 ]
+
+
+def _parse(spec):
+    known = dict(PAPER_GRAPHS)
+    graphs = []
+    for entry in spec.split():
+        graphs.append((entry, known.get(entry, entry)))
+    return graphs
+
+
+GRAPHS = _parse(os.environ['COBRA_GRAPHS']) if os.environ.get('COBRA_GRAPHS') else PAPER_GRAPHS
 
 
 def orig_dir(dset):

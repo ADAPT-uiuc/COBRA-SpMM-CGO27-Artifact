@@ -12,6 +12,10 @@
 #     --only STEPS    comma-separated subset of: build,calibration,spmm,baselines,gnn,ablations,paper
 #                     (default: all but calibration on an H100; build,spmm,baselines on an A100)
 #     --pareto        also rerun the exhaustive Pareto sweep (days; the H100 sweep ships)
+#     --graphs LIST   run the SpMM steps on these graphs instead of the paper's 8 (space-separated;
+#                     each a paper label such as Reddit, or the directory name of a matrix in DIR).
+#                     Prepare a new matrix with scripts/add_matrix.sh first (README Sec. 7).
+#                     Default steps then: build,spmm,baselines.
 #
 # The GPU is detected with nvidia-smi. An H100 builds COBRA for sm_90a with
 # configs/h100nvl/, an A100 for sm_80 with configs/a100/. The A100 runs only the SpMM part of
@@ -23,15 +27,16 @@
 # Delete <results>/.done/<step> to redo a step.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-DATA=${DATA:-$ROOT/data}; RESULTS=""; A100=""; ONLY=""
-PARETO=0
+DATA=${DATA:-$ROOT/data}; RESULTS=""; A100=""; ONLY=""; ONLY_SET=""
+PARETO=0; GRAPHS=""
 while [ $# -gt 0 ]; do
     case $1 in
         --data) DATA=$2; shift 2;;
         --results) RESULTS=$2; shift 2;;
         --a100) A100=$2; shift 2;;
-        --only) ONLY=$2; shift 2;;
+        --only) ONLY=$2; ONLY_SET=$2; shift 2;;
         --pareto) PARETO=1; shift;;
+        --graphs) GRAPHS=$2; shift 2;;
         *) echo "unknown option $1"; exit 2;;
     esac
 done
@@ -47,6 +52,21 @@ esac
 if [ "$TAG" = a100 ] && [[ ",$ONLY," == *,gnn,* || ",$ONLY," == *,ablations,* || "$PARETO" = 1 ]]; then
     echo "gnn, ablations and the Pareto sweep are H100-only in the paper; not run on the A100"; exit 2
 fi
+if [ -n "$GRAPHS" ]; then
+    ONLY=${ONLY_SET:-build,spmm,baselines}
+    if [[ ",$ONLY," == *,gnn,* || ",$ONLY," == *,ablations,* || "$PARETO" = 1 ]]; then
+        echo "--graphs applies to the SpMM steps; gnn, ablations and the Pareto sweep use the paper's graphs"; exit 2
+    fi
+fi
+# DSETS: the dataset directory of each graph (paper labels map to the shipped directories).
+declare -A PAPER_DIR=([Pubmed]=PubmedGraphDataset [Myciel17]=mycielskian17 [Arxiv]=ogbn-arxiv
+    [Reddit]=RedditDataset [Amazon]=com-Amazon [Packing]=packing-500x100x100-b050
+    [Products]=ogbn-products [LiveJournal]=com-LiveJournal)
+DSETS=()
+for g in ${GRAPHS:-Pubmed Myciel17 Arxiv Reddit Amazon Packing Products LiveJournal}; do
+    if [ -n "${PAPER_DIR[$g]:-}" ]; then DSETS+=("${PAPER_DIR[$g]}")
+    else DSETS+=("$g"); fi
+done
 R=${RESULTS:-$ROOT/results/$TAG}
 mkdir -p "$R/.done" "$R/spmm/cobra" "$R/spmm/sspmm" "$R/spmm/flashsparse" "$R/spmm/sparsetir" \
          "$R/gnn/flashsparse" "$R/gnn/tcgnn"
@@ -73,6 +93,8 @@ step() {   # step <name> <command...>
 }
 # HOME=/tmp: with --user, HOME is / and tools that write under it (DGL's ~/.dgl) fail.
 DOCKER=(docker run --rm --gpus all --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$DATA:/data:ro")
+BASE_ARGS=""   # the baseline images take the dataset directories (default: the paper's 8)
+if [ -n "$GRAPHS" ]; then DOCKER+=(-e "COBRA_GRAPHS=$GRAPHS"); BASE_ARGS="${DSETS[*]}"; fi
 # need_rows <csv> <n>: fail a step whose result CSV has fewer than n data rows (the baseline
 # images exit 0 even when every graph fails).
 need_rows() {
@@ -112,9 +134,12 @@ if want spmm; then   # Fig. 7, Table 6, Sec. 6.3
         echo "configs/$TAG/cobra_calib.conf is missing: run --only build,calibration, copy"
         echo "$R/calib/cobra_calib.conf there, then rerun --only build"; exit 1
     fi
-    if [ ! -d "$DATA/louvain/ogbn-products" ]; then
-        echo "$DATA/louvain/ is missing (COBRA's Louvain orderings; see README 2.1)"; exit 1
-    fi
+    for d in "${DSETS[@]}"; do
+        if [ ! -d "$DATA/louvain/$d" ]; then
+            echo "$DATA/louvain/$d is missing (COBRA's Louvain ordering; for a new matrix run"
+            echo "scripts/add_matrix.sh, README Sec. 7)"; exit 1
+        fi
+    done
     step cusparse      cobra bash scripts/run_cusparse.sh
     step cobra_spmm    cobra bash scripts/run_spmm.sh
     if [ "$TAG" = h100nvl ]; then   # Sec. 6.3 preprocessing cost: H100-only
@@ -122,12 +147,12 @@ if want spmm; then   # Fig. 7, Table 6, Sec. 6.3
     fi
 fi
 if want baselines; then
-    step sspmm       bash -c "$(printf '%q ' "${DOCKER[@]}") -v '$R/spmm/sspmm:/results' cobra-sspmm &&
-        $(declare -f need_rows); need_rows '$R/spmm/sspmm/sspmm.csv' 8"
-    step flashsparse bash -c "$(printf '%q ' "${DOCKER[@]}") -v '$R/spmm/flashsparse:/results' cobra-flashsparse &&
-        $(declare -f need_rows); need_rows '$R/spmm/flashsparse/flashsparse.csv' 8"
-    step sparsetir   bash -c "$(printf '%q ' "${DOCKER[@]}") -v '$R/spmm/sparsetir:/results' cobra-sparsetir &&
-        $(declare -f need_rows); need_rows '$R/spmm/sparsetir/sparsetir.csv' 8"
+    step sspmm       bash -c "$(printf '%q ' "${DOCKER[@]}") -v '$R/spmm/sspmm:/results' cobra-sspmm $BASE_ARGS &&
+        $(declare -f need_rows); need_rows '$R/spmm/sspmm/sspmm.csv' ${#DSETS[@]}"
+    step flashsparse bash -c "$(printf '%q ' "${DOCKER[@]}") -v '$R/spmm/flashsparse:/results' cobra-flashsparse $BASE_ARGS &&
+        $(declare -f need_rows); need_rows '$R/spmm/flashsparse/flashsparse.csv' ${#DSETS[@]}"
+    step sparsetir   bash -c "$(printf '%q ' "${DOCKER[@]}") -v '$R/spmm/sparsetir:/results' cobra-sparsetir $BASE_ARGS &&
+        $(declare -f need_rows); need_rows '$R/spmm/sparsetir/sparsetir.csv' ${#DSETS[@]}"
 fi
 if want gnn; then    # Table 7, Fig. 8, Table 8
     step gnn_cobra       gala bash scripts/run_gnn.sh

@@ -21,7 +21,7 @@ Timings and the memory ablation assume nothing else runs on the GPU.
 ## 2. Getting started
 
 The code and the dataset are archived on Zenodo as one file:
-[10.5281/zenodo.24286800](https://doi.org/10.5281/zenodo.24286800).
+[10.5281/zenodo.24765240](https://doi.org/10.5281/zenodo.24765240).
 
 ```bash
 tar xzf COBRA-SpMM-CGO27-Artifact-*.tar.gz
@@ -130,21 +130,58 @@ $D -v $PWD/out:/results cobra bash scripts/make_paper.sh /results
 `scripts/run_calibration.sh` recalibrates COBRA on the current GPU, `scripts/run_reorder.sh`
 recomputes the Louvain orderings, and `baselines/README.md` describes each baseline.
 
-## 7. Using COBRA on a new sparse matrix
+## 7. Adding a new sparse matrix
 
-A matrix is a directory with two `uint32` files: `Adj_src.npy` (the number of rows and
-columns, then the row index of each non-zero) and `Adj_dst.npy` (the column indices). Inside
-the `cobra` image:
+**Format.** A matrix is a directory under `data/` holding two NumPy files of type `uint32`:
+
+- `Adj_src.npy`: the number of rows, the number of columns, then the row index of each non-zero
+- `Adj_dst.npy`: the column index of each non-zero, in the same order
+
+The matrix must be square, and its non-zeros sorted by row, then by column. Every non-zero is
+treated as 1. The 8 matrices of the paper include a self-loop on every row (Table 5); add them
+if your matrix is a graph and you want the same setting. For example, from a SciPy matrix `A`:
+
+```python
+import numpy as np, scipy.sparse as sp
+A = sp.csr_matrix(A); A.sort_indices(); A = A.tocoo()      # sorted by row, then column
+n = A.shape[0]
+np.save('data/my_matrix/Adj_src.npy', np.concatenate([[n, n], A.row]).astype(np.uint32))
+np.save('data/my_matrix/Adj_dst.npy', A.col.astype(np.uint32))
+```
+
+**Preparation.** `add_matrix.sh` checks the files, writes the dense input `hB.npy` and the fp32
+result `hC.npy` that every system uses (256 columns, the same generator as for the paper's
+matrices), and computes COBRA's Louvain ordering into `data/louvain/my_matrix/`. It needs the
+dataset mounted read-write:
 
 ```bash
-bash scripts/run_calibration.sh                                  # once per GPU
-CALIB=$OUT_DIR/cobra_calib.conf
-$BUILD_DIR/reorder_native my_matrix/ my_matrix_louvain/ --calib $CALIB
-$BUILD_DIR/cobra_tune my_matrix/ 0.01 --reordered my_matrix_louvain/ --calib $CALIB --prec fp16
+docker run --rm --gpus all --user $(id -u):$(id -g) -v $PWD/data:/data \
+    cobra bash scripts/add_matrix.sh my_matrix
+```
+
+**Scripted runs.** `--graphs` runs the SpMM steps (cuSPARSE, COBRA's tuner curve and its three
+points, and the SSpMM, FlashSparse and SparseTIR baselines) on a list of matrices, given by
+directory name, or by paper label for the paper's matrices:
+
+```bash
+scripts/run_all.sh --graphs "my_matrix Reddit" --results results/my_run
+```
+
+The results are in `results/my_run/spmm/` with the schema of Section 4, labelled by directory
+name. The figures and tables of the paper cover only its 8 matrices. Inside the image, the
+single-experiment scripts take the same list from `COBRA_GRAPHS`
+(`-e COBRA_GRAPHS="my_matrix"`).
+
+**Tuning by hand.** Inside the `cobra` image:
+
+```bash
+$BUILD_DIR/cobra_tune /data/my_matrix/ 0.01 --reordered /data/louvain/my_matrix/ \
+    --calib $COBRA_CALIB --prec fp16
 ```
 
 `cobra_tune` takes the error threshold (0 is the most precise, `inf` the fastest), prints the
-plan it selects, and prints the command that runs it.
+plan it selects, and prints the command that runs it. On a GPU other than the H100 NVL and the
+A100, first recalibrate with `scripts/run_calibration.sh` and pass the file it writes as `--calib`.
 
 ## 8. Repository structure
 

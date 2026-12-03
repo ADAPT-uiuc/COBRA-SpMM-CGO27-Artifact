@@ -1,7 +1,7 @@
 #!/bin/bash
-# cuSPARSE CSR SpMM (ALG2 and ALG3, fp16 and bf16) on the 8 original graphs, N = 256.
+# cuSPARSE CSR SpMM (ALG2 and ALG3, fp16 and bf16) on the original graphs, N = 256.
 # Writes $OUT_DIR/cusparse_eval.csv in the shared schema (pre = 0: cuSPARSE takes the CSR as is).
-#   run_cusparse.sh [graph ...]       (paper labels, default: all 8)
+#   run_cusparse.sh [graph ...]       (labels, default: COBRA_GRAPHS or the paper's 8)
 set -euo pipefail
 HERE=$(dirname "$0"); source "$HERE/env.sh"
 ITERS=${ITERS:-100}

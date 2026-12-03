@@ -1,12 +1,13 @@
 #!/bin/bash
-# Louvain reordering of the 8 graphs with COBRA's approximate GPU Louvain (reorder_native).
+# Louvain reordering with COBRA's approximate GPU Louvain (reorder_native), of the graphs in
+# COBRA_GRAPHS (default: the paper's 8).
 # Writes $OUT_DIR/louvain/<graph>/ (adjacency, perm.npy and the permuted node files), checks
 # each against the original with verify_reorder.py, and compares the adjacency with the
 # shipped ordering in $REORD_DIR (reorder_native is deterministic, so they should match).
 #   run_reorder.sh [dataset_dir_name ...]
 set -euo pipefail
 HERE=$(dirname "$0"); source "$HERE/env.sh"
-SETS=${*:-"PubmedGraphDataset mycielskian17 ogbn-arxiv RedditDataset com-Amazon packing-500x100x100-b050 ogbn-products com-LiveJournal"}
+SETS=${*:-$(python3 -c "import sys; sys.path.insert(0, '$HERE'); import paths; print(' '.join(d for _, d in paths.GRAPHS))")}
 for d in $SETS; do
     out="$OUT_DIR/louvain/$d/"; mkdir -p "$out"
     echo "=== $d ($(date '+%F %T')) ==="

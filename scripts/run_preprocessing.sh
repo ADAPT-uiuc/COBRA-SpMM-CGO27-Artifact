@@ -11,7 +11,7 @@
 # paper/sec63_overheads.py combines them with the tuner's selections.
 #
 # Output: $OUT_DIR/preprocessing.csv  graph,rows,max_degree,iter_ms,reorder_ms
-#   run_preprocessing.sh [graph ...]       (paper labels, default: all 8)
+#   run_preprocessing.sh [graph ...]       (labels, default: COBRA_GRAPHS or the paper's 8)
 set -euo pipefail
 HERE=$(dirname "$0"); source "$HERE/env.sh"
 REPS=${REPS:-3}

@@ -3,7 +3,7 @@
 # graph's range, runs every plan it emits (sweep_cobra_curve.py), then picks the most precise
 # (high), balanced (bal) and fastest (low) points (make_cobra_eval_tuned.py).
 # Outputs: $OUT_DIR/cobra_curve/cobra_curve{,_bf16}.csv, $OUT_DIR/cobra_eval_tuned{,_configs}.csv
-#   run_spmm.sh [graph ...]       (paper labels, default: all 8)
+#   run_spmm.sh [graph ...]       (labels, default: COBRA_GRAPHS or the paper's 8)
 set -euo pipefail
 HERE=$(dirname "$0"); source "$HERE/env.sh"
 python3 "$HERE/sweep_cobra_curve.py" --prec fp16 "$@"
