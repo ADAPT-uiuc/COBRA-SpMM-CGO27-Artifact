@@ -162,11 +162,13 @@ def legend(names, path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--h100', required=True)
+    ap.add_argument('--h100')
     ap.add_argument('--a100')
     ap.add_argument('--out', required=True)
     ap.add_argument('--ylinear', action='store_true', help='linear runtime axis')
     a = ap.parse_args()
+    if not (a.h100 or a.a100):
+        ap.error('give --h100, --a100 or both')
     os.makedirs(a.out, exist_ok=True)
     global YLOG
     YLOG = not a.ylinear

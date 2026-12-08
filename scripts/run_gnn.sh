@@ -10,10 +10,15 @@
 #   HP  1073741824  cobra_tune at threshold inf: the tuned plan with every budget saturated
 #   HE  1073741824  in a process started with --no-tc at full width: CSR only, 16-bit
 #                   accumulation over whole rows (bf16 only; the paper's high-error setting)
-# The tuned plans are the tuner's (expected/h100nvl/cobra_eval_tuned_configs.csv):
+# HP's plan is the one COBRA's tuner picked on our H100 NVL at threshold inf
+# (expected/h100nvl/cobra_eval_tuned_configs.csv, point (iii)):
 #   Reddit    TCs, 64x64 blocks, block density 64, skip 64, 98,304-column tiles
 #   Products  no TCs, full width (the tuner never enables TCs on Products)
 # Both graphs use COBRA's Louvain ordering ($REORD_DIR), node files permuted with it.
+# On another GPU the tuner can pick another plan: with GNN_PLANS=<csv> (written by
+# tune_gnn.py; run_all.sh --tune-gnn), HP uses the plan tuned on this GPU for each graph and
+# precision instead, and LE runs in the same process (budget 0 overrides the plan). The fp32
+# GALA baseline and HE keep their fixed tiling.
 #
 # Outputs, in $OUT_DIR/gnn/cobra/: one log per run (<graph>_<prec>_<L1>-<L2>.log, per-epoch
 # loss and accuracy, then "Total: <s per epoch>" and "Final accuracy: <%>") and cobra_e2e.csv.
@@ -36,27 +41,47 @@ run() {   # run <log name> <binary> <args...>
 }
 budgets() { case $1 in LE) echo $LE;; HP|HE) echo $HP;; esac; }
 
-combos() {   # combos <graph label> <dir> <cols> <prec> <bin> <plan args> <names...>
-    local g=$1 dir=$2 cols=$3 prec=$4 bin=$5 plan=$6; shift 6
+# hp_plan <graph label> <prec> <dataset> <cols> <plan args...>: prints "<dir> <cols> <plan
+# args>" for HP: the given plan (ours) on the Louvain ordering, or this GPU's from $GNN_PLANS.
+hp_plan() {
+    local g=$1 prec=$2 dset=$3; shift 3
+    if [ -z "${GNN_PLANS:-}" ]; then
+        echo "[$(date '+%F %T')] $g $prec HP plan (our H100 NVL): louvain, $*" >&2
+        echo "$REORD_DIR/$dset/ $*"; return
+    fi
+    local row order args
+    row=$(awk -F, -v g="$g" -v p="$prec" '$1 == g && $2 == p {print $3 "," $4}' "$GNN_PLANS")
+    [ -n "$row" ] || { echo "no $g $prec plan in $GNN_PLANS" >&2; return 1; }
+    order=${row%%,*}; args=${row#*,}
+    echo "[$(date '+%F %T')] $g $prec HP plan (tuned on this GPU): $order, $args" >&2
+    if [ "$order" = original ]; then echo "$DATA_DIR/$dset/ $args"; else echo "$REORD_DIR/$dset/ $args"; fi
+}
+
+combos() {   # combos <graph label> <prec> <bin> "<dir> <cols> <plan args>" <names...>
+    local g=$1 prec=$2 bin=$3; local -a plan=($4); shift 4
     for c in "$@"; do
         local l1=${c%-*} l2=${c#*-}
-        run "${g}_${prec}_${c}" "$bin" "$dir" "$EPOCHS" "$cols" $plan \
+        run "${g}_${prec}_${c}" "$bin" "${plan[0]}" "$EPOCHS" "${plan[@]:1}" \
             --budgets "$(budgets "$l1"),$(budgets "$l2")" $F
     done
 }
 
 if [[ " $WHAT " == *" reddit "* ]]; then
     D=$REORD_DIR/RedditDataset/
+    P16=$(hp_plan Reddit fp16 RedditDataset 98304 $TC_PLAN)
+    P32=$(hp_plan Reddit bf16 RedditDataset 98304 $TC_PLAN)
     run Reddit_fp32 gala_tile_tir_op_sync "$D" "$EPOCHS" 98304 $F
-    combos Reddit "$D" 98304 fp16 gala_cobra_gcn_fp16 "$TC_PLAN" HP-HP LE-HP HP-LE LE-LE
-    combos Reddit "$D" 98304 bf16 gala_cobra_gcn "$TC_PLAN" HP-HP LE-HP HP-LE LE-LE
-    combos Reddit "$D" 232965 bf16 gala_cobra_gcn "--no-tc" HE-HE LE-HE HE-LE
+    combos Reddit fp16 gala_cobra_gcn_fp16 "$P16" HP-HP LE-HP HP-LE LE-LE
+    combos Reddit bf16 gala_cobra_gcn "$P32" HP-HP LE-HP HP-LE LE-LE
+    combos Reddit bf16 gala_cobra_gcn "$D 232965 --no-tc" HE-HE LE-HE HE-LE
 fi
 if [[ " $WHAT " == *" products "* ]]; then
     D=$REORD_DIR/ogbn-products/
+    P16=$(hp_plan Products fp16 ogbn-products 2449029 --no-tc)
+    P32=$(hp_plan Products bf16 ogbn-products 2449029 --no-tc)
     run Products_fp32 gala_tile_tir_op_sync "$D" "$EPOCHS" 2449029 $F
-    combos Products "$D" 2449029 fp16 gala_cobra_gcn_fp16 "--no-tc" HP-HP LE-HP HP-LE LE-LE
-    combos Products "$D" 2449029 bf16 gala_cobra_gcn "--no-tc" HP-HP LE-HP HP-LE LE-LE
+    combos Products fp16 gala_cobra_gcn_fp16 "$P16" HP-HP LE-HP HP-LE LE-LE
+    combos Products bf16 gala_cobra_gcn "$P32" HP-HP LE-HP HP-LE LE-LE
 fi
 python3 "$HERE/gala_logs_to_csv.py" "$OUT" > "$OUT/cobra_e2e.csv"
 cat "$OUT/cobra_e2e.csv"

@@ -10,12 +10,25 @@
 #     --results DIR   where results go (default: ./results/<gpu>)
 #     --a100 DIR      A100 results to merge into Fig. 7 and Table 6 (from a run on an A100)
 #     --only STEPS    comma-separated subset of: build,calibration,spmm,baselines,gnn,ablations,paper
+#                     (and pareto, with --pareto)
 #                     (default: all but calibration on an H100; build,spmm,baselines on an A100)
-#     --pareto        also rerun the exhaustive Pareto sweep (days; the H100 sweep ships)
+#     --pareto        also rerun the exhaustive Pareto sweep into <results>/pareto/ (days; the
+#                     H100 sweep ships). Fig. 9 and the gap stay those of the shipped sweep
+#                     (pareto_eval.pdf, pareto_gap.md); the rerun's are written next to them
+#                     as pareto_eval_rerun.pdf and pareto_gap_rerun.md. With --only paper,
+#                     --pareto draws an existing (even unfinished) rerun without running more.
+#     --tune-gnn      tune the GCN's high-performance (HP) plan on this GPU (cobra_tune at
+#                     threshold inf, scripts/tune_gnn.py) instead of using the plan our H100 NVL
+#                     picked; the plans go to <results>/gnn/cobra/gnn_plans.csv. Delete
+#                     <results>/.done/gnn_cobra first if the GCN already ran.
+#     --subset        a short run of Fig. 7 and Table 6: --graphs "Pubmed Arxiv Reddit"
 #     --graphs LIST   run the SpMM steps on these graphs instead of the paper's 8 (space-separated;
 #                     each a paper label such as Reddit, or the directory name of a matrix in DIR).
 #                     Prepare a new matrix with scripts/add_matrix.sh first (README Sec. 7).
-#                     Default steps then: build,spmm,baselines.
+#                     Default steps then: build,spmm,baselines,paper, and the paper step writes
+#                     only Fig. 7's panels, Table 6 over these graphs, and
+#                     numbers/expected_rows.md (the rows next to our testbed's, expected/<gpu>/).
+#                     Default results: ./results/<gpu>_subset.
 #
 # The GPU is detected with nvidia-smi. An H100 builds COBRA for sm_90a with
 # configs/h100nvl/, an A100 for sm_80 with configs/a100/. The A100 runs only the SpMM part of
@@ -28,7 +41,7 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DATA=${DATA:-$ROOT/data}; RESULTS=""; A100=""; ONLY=""; ONLY_SET=""
-PARETO=0; GRAPHS=""
+PARETO=0; GRAPHS=""; TUNE_GNN=0
 while [ $# -gt 0 ]; do
     case $1 in
         --data) DATA=$2; shift 2;;
@@ -36,7 +49,9 @@ while [ $# -gt 0 ]; do
         --a100) A100=$2; shift 2;;
         --only) ONLY=$2; ONLY_SET=$2; shift 2;;
         --pareto) PARETO=1; shift;;
+        --tune-gnn) TUNE_GNN=1; shift;;
         --graphs) GRAPHS=$2; shift 2;;
+        --subset) GRAPHS="Pubmed Arxiv Reddit"; shift;;
         *) echo "unknown option $1"; exit 2;;
     esac
 done
@@ -53,7 +68,7 @@ if [ "$TAG" = a100 ] && [[ ",$ONLY," == *,gnn,* || ",$ONLY," == *,ablations,* ||
     echo "gnn, ablations and the Pareto sweep are H100-only in the paper; not run on the A100"; exit 2
 fi
 if [ -n "$GRAPHS" ]; then
-    ONLY=${ONLY_SET:-build,spmm,baselines}
+    ONLY=${ONLY_SET:-build,spmm,baselines,paper}
     if [[ ",$ONLY," == *,gnn,* || ",$ONLY," == *,ablations,* || "$PARETO" = 1 ]]; then
         echo "--graphs applies to the SpMM steps; gnn, ablations and the Pareto sweep use the paper's graphs"; exit 2
     fi
@@ -67,7 +82,7 @@ for g in ${GRAPHS:-Pubmed Myciel17 Arxiv Reddit Amazon Packing Products LiveJour
     if [ -n "${PAPER_DIR[$g]:-}" ]; then DSETS+=("${PAPER_DIR[$g]}")
     else DSETS+=("$g"); fi
 done
-R=${RESULTS:-$ROOT/results/$TAG}
+R=${RESULTS:-$ROOT/results/$TAG${GRAPHS:+_subset}}
 mkdir -p "$R/.done" "$R/spmm/cobra" "$R/spmm/sspmm" "$R/spmm/flashsparse" "$R/spmm/sparsetir" \
          "$R/gnn/flashsparse" "$R/gnn/tcgnn"
 R=$(cd "$R" && pwd)
@@ -85,9 +100,13 @@ step() {   # step <name> <command...>
     local name=$1; shift
     if [ -f "$R/.done/$name" ]; then echo "--- $name (done)"; return; fi
     echo "=== $name  ($(date '+%F %T'))"
-    local t0=$SECONDS
-    "$@" 2>&1 | tee "$R/.done/$name.log" | grep -E '^\[|PASS|FAIL|error|Error' || true
-    if [ "${PIPESTATUS[0]}" -ne 0 ]; then echo "$name failed; see $R/.done/$name.log"; exit 1; fi
+    local t0=$SECONDS rcf; rcf=$(mktemp)
+    # The command's exit status goes through a file: in a pipeline followed by `|| true`,
+    # PIPESTATUS is that of `true`, so a failed step would be marked done.
+    { rc=0; "$@" 2>&1 || rc=$?; echo $rc > "$rcf"; } \
+        | tee "$R/.done/$name.log" | grep -E '^\[|PASS|FAIL|error|Error' || true
+    local rc; rc=$(cat "$rcf"); rm -f "$rcf"
+    if [ "$rc" -ne 0 ]; then echo "$name failed (exit $rc); see $R/.done/$name.log"; exit 1; fi
     echo "$((SECONDS - t0)) s" > "$R/.done/$name"
     echo "    $name: $((SECONDS - t0)) s"
 }
@@ -118,7 +137,7 @@ if want build; then
         docker build -t cobra-sparsetir '$ROOT/baselines/sparsetir' $h100_only"
 fi
 # The cobra image is built for one GPU; refuse to run it on the other.
-if want calibration || want spmm || want ablations; then
+if want calibration || want spmm || want ablations || { want gnn && [ "$TUNE_GNN" = 1 ]; }; then
     img_tag=$(docker image inspect cobra --format '{{range .Config.Env}}{{println .}}{{end}}' \
               2>/dev/null | sed -n 's/^GPU_TAG=//p')
     if [ "$img_tag" != "$TAG" ]; then
@@ -155,7 +174,13 @@ if want baselines; then
         $(declare -f need_rows); need_rows '$R/spmm/sparsetir/sparsetir.csv' ${#DSETS[@]}"
 fi
 if want gnn; then    # Table 7, Fig. 8, Table 8
-    step gnn_cobra       gala bash scripts/run_gnn.sh
+    if [ "$TUNE_GNN" = 1 ]; then   # HP's plan from the tuner on this GPU (tune_gnn.py)
+        mkdir -p "$R/gnn/cobra"
+        step gnn_tune "${DOCKER[@]}" -v "$R/gnn/cobra:/results" cobra python3 scripts/tune_gnn.py
+        step gnn_cobra   gala bash -c "GNN_PLANS=/results/gnn/cobra/gnn_plans.csv bash scripts/run_gnn.sh"
+    else
+        step gnn_cobra   gala bash scripts/run_gnn.sh
+    fi
     step gnn_sensitivity gala bash scripts/run_layer_sensitivity.sh
     step gnn_flashsparse "${DOCKER[@]}" -v "$R/gnn/flashsparse:/results" cobra-flashsparse gcn
     step gnn_tcgnn       "${DOCKER[@]}" -v "$R/gnn/tcgnn:/results" cobra-tcgnn
@@ -163,16 +188,18 @@ fi
 if want ablations; then   # Sec. 6.6, appendix
     step ablations cobra bash scripts/run_ablations.sh
 fi
-if [ "$PARETO" = 1 ]; then
+if [ "$PARETO" = 1 ] && { [ -z "$ONLY_SET" ] || want pareto; }; then   # --only paper: draw only
     mkdir -p "$R/pareto"
     step pareto "${DOCKER[@]}" -v "$R/pareto:/results" -e OUTDIR=/results cobra bash scripts/run_pareto.sh
 fi
 if want paper; then
-    SWEEP=/data/pareto/h100nvl; [ "$PARETO" = 1 ] && SWEEP=/results/pareto
-    extra=(); [ -n "$A100" ] && extra=(-v "$(cd "$A100" && pwd):/a100:ro")
+    # Fig. 9 uses the shipped sweep; with --pareto, also the rerun (make_paper.sh).
+    args=(--sweep /data/pareto/h100nvl --data /data)
+    [ "$PARETO" = 1 ] && args+=(--rerun-sweep /results/pareto)
+    extra=(); [ -n "$A100" ] && extra=(-v "$(cd "$A100" && pwd):/a100:ro") && args+=(--a100 /a100)
+    [ -n "$GRAPHS" ] && args=(--spmm-only)
     rm -f "$R/.done/paper"
     step paper docker run --rm --user "$(id -u):$(id -g)" -v "$DATA:/data:ro" -v "$R:/results" \
-        "${extra[@]}" cobra bash scripts/make_paper.sh /results --sweep "$SWEEP" --data /data \
-        $([ -n "$A100" ] && echo --a100 /a100)
+        "${extra[@]}" cobra bash scripts/make_paper.sh /results "${args[@]}"
     echo "figures, tables and numbers: $R/paper/"
 fi

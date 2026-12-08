@@ -21,7 +21,7 @@ Timings and the memory ablation assume nothing else runs on the GPU.
 ## 2. Getting started
 
 The code and the dataset are archived on Zenodo as one file:
-[10.5281/zenodo.24765240](https://doi.org/10.5281/zenodo.24765240).
+[10.5281/zenodo.24956121](https://doi.org/10.5281/zenodo.24956121).
 
 ```bash
 tar xzf COBRA-SpMM-CGO27-Artifact-*.tar.gz
@@ -69,8 +69,17 @@ so a rerun resumes where it stopped; delete a marker to redo a step. `--only` se
 | `ablations` | memory of each optimization, CSR vs COO/ELL, the per-row Eq. 2 check | 8 min |
 | `paper` | the figures, tables and numbers (no GPU) | 1 min |
 
-Fig. 9 and the Sec. 6.5 gap use the shipped sweep in `data/pareto/h100nvl/`. Rerunning it
-(99,840 configurations per graph) takes days; `run_all.sh --pareto` does so.
+The GCN's high-performance (HP) setting uses the plan COBRA's tuner picked on our H100 NVL
+(Reddit: TCs, 64x64 blocks, 98,304-column tiles), which may not be the fastest on another GPU.
+`run_all.sh --tune-gnn` tunes it on the GPU in use first (about a minute) and writes the
+plans to `results/<gpu>/gnn/cobra/gnn_plans.csv`.
+
+Fig. 9 and the Sec. 6.5 gap use the shipped sweep in `data/pareto/h100nvl/`, from our H100
+NVL. Rerunning it (99,840 configurations per graph) takes days; `run_all.sh --pareto` does so,
+into `results/<gpu>/pareto/`. Fig. 9 and the gap still come from the shipped sweep, and the
+rerun's are written next to them as `pareto_eval_rerun.pdf` and `pareto_gap_rerun.md`, labelled
+as the rerun. `run_all.sh --only paper --pareto` draws a rerun from the graphs it has finished,
+without running more. Each `pareto_gap*.md` names the sweep it used.
 
 ### 3.1 A100
 
@@ -82,6 +91,19 @@ Copy its results to the H100 machine and add them to the figures:
 scripts/run_all.sh                                          # on the A100
 scripts/run_all.sh --only paper --a100 path/to/results/a100 # on the H100
 ```
+
+### 3.2 A short run of Fig. 7 and Table 6
+
+```bash
+scripts/run_all.sh --subset        # Pubmed, Arxiv and Reddit (about 40 min on an H100 NVL)
+```
+
+`--subset` runs cuSPARSE, COBRA, SSpMM, FlashSparse and SparseTIR on three of the eight graphs,
+then writes their Fig. 7 panels and Table 6 over those graphs to `results/<gpu>_subset/paper/`.
+`numbers/expected_rows.md` lists every row next to the row from our testbed (`expected/<gpu>/`,
+the rows behind the paper's Fig. 7 and Table 6) and compares COBRA's speedups over each
+baseline. On a GPU other than ours, the runtimes and the speedups will differ;
+`--graphs "<labels>"` runs any other subset the same way.
 
 ## 4. Where each result comes from
 
@@ -97,7 +119,7 @@ quotes and the rows they come from.
 | Table 7 | `tables/table7.tex`, `numbers/table7_numbers.md` | `table7_gnn.py` |
 | Fig. 8 | `figures/accuracy_reddit.pdf` | `fig8_accuracy.py` |
 | Table 8 | `tables/table8.tex`, `numbers/table8_numbers.md` | `table8_sensitivity.py` |
-| Fig. 9, Sec. 6.5 gap | `figures/pareto_eval.pdf`, `numbers/pareto_gap.md` | `fig9_pareto.py` |
+| Fig. 9, Sec. 6.5 gap | `figures/pareto_eval.pdf`, `numbers/pareto_gap.md` (with `--pareto`, also `*_rerun`) | `fig9_pareto.py` |
 | Sec. 6.6, appendix | `numbers/sec66_numbers.md`, `figures/breakdown-rd.pdf`, `tables/tableA_formats.tex` | `sec66_appendix.py` |
 
 The raw results are in `results/<gpu>/spmm/<system>/` and `results/<gpu>/gnn/<system>/`.
@@ -112,7 +134,10 @@ preprocessing is not part of the time, like the formatting of every other system
 - **COBRA's plans and RMSE are deterministic.** They should match `expected/<gpu>/`;
   `scripts/check_tuned.py <run> expected/<gpu>` compares them row by row.
 - **Runtimes vary** with the GPU and the machine. Speedups are ratios of times from the same
-  run, and the relative trends should hold on other H100 and A100 variants.
+  run, and the relative trends should hold on other H100 and A100 variants. `expected/<gpu>/`
+  holds our testbed's SpMM rows for all 8 graphs (`cusparse_eval.csv`, `sspmm.csv`,
+  `flashsparse.csv`, `sparsetir.csv`, `cobra_eval_tuned.csv`), and a run with `--subset` or
+  `--graphs` compares against them (Sec. 3.2).
 - **COBRA's balanced point (ii)** is picked from the tuner's curve by measured time, so a plan
   with the same RMSE and a near-identical time can be picked instead.
 - **GNN accuracy** is from a single seed (42), after 400 epochs.
@@ -152,7 +177,7 @@ np.save('data/my_matrix/Adj_dst.npy', A.col.astype(np.uint32))
 
 `add_matrix.sh` then writes the dense input and fp32 result that every system uses, and COBRA's
 Louvain ordering. `--graphs` runs the SpMM steps on any list of matrices, and the results are in
-`results/my_run/spmm/`:
+`results/my_run/spmm/`, with Fig. 7's panels and Table 6 for them in `results/my_run/paper/`:
 
 ```bash
 docker run --rm --gpus all --user $(id -u):$(id -g) -v $PWD/data:/data \
@@ -168,7 +193,7 @@ gala/             the part of GALA used for Section 6.4, with COBRA's kernels
 baselines/        SSpMM, FlashSparse, SparseTIR and TC-GNN, each pinned to an upstream commit
 docker/           the cobra and cobra-gala images
 configs/<gpu>/    the calibration of each GPU
-expected/<gpu>/   reference tuner outputs from our H100 NVL and A100
+expected/<gpu>/   our H100 NVL and A100 results: the tuner's outputs and the SpMM rows of Fig. 7
 scripts/          run_all.sh, one script per experiment, and scripts/paper/ for the outputs
 ```
 

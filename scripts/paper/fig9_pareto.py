@@ -17,10 +17,13 @@ slightly differently.
 
 The sweep takes days, so the artifact ships the H100 NVL sweep (run_pareto.sh regenerates
 it). COBRA's points come from this run, so on another GPU the gap also contains the
-difference between that GPU and the H100 NVL the sweep ran on.
+difference between that GPU and the H100 NVL the sweep ran on. --label names the sweep in
+pareto_gap.md (and, for a rerun, in the figure's legend); make_paper.sh writes the shipped
+sweep's outputs without a suffix and a rerun's with --suffix _rerun.
 
     fig9_pareto.py --results <results> --sweep <sweep dir> --out <dir> [--graph Reddit]
-Writes <out>/pareto_eval.pdf and <out>/pareto_gap.md.
+                   [--label TEXT] [--suffix S] [--legend TEXT]
+Writes <out>/pareto_eval<S>.pdf (if the sweep has --graph) and <out>/pareto_gap<S>.md.
 """
 import argparse, csv, glob, math, os
 
@@ -61,7 +64,7 @@ def staircase(f):
     return xs, ys
 
 
-def plot_fronts(sf, cf, path):
+def plot_fronts(sf, cf, path, front_label='Pareto front'):
     """Linear axes, with the runtime axis broken where the points have a gap.
 
     The runtimes of both fronts cluster in a narrow band (Reddit: 4.2-4.9 ms) plus a few
@@ -127,7 +130,7 @@ def plot_fronts(sf, cf, path):
     bot.set_xlabel('RMSE', fontsize=12, labelpad=1)
     from matplotlib.lines import Line2D
     handles = [Line2D([], [], color=pal[0], lw=1.8, marker='o', ms=5, mec='white',
-                      label='Pareto front'),
+                      label=front_label),
                Line2D([], [], color=pal[1], lw=1.8, ls=(0, (4, 2)), marker='D', ms=5,
                       mfc='white', mec=pal[1], mew=1.3, label='COBRA')]
     # In the top panel (or the upper right of a single panel), clear of the dense band.
@@ -145,6 +148,10 @@ def main():
     ap.add_argument('--sweep', required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--graph', default='Reddit')
+    ap.add_argument('--label', default='shipped H100 NVL sweep',
+                    help='what the sweep is, for pareto_gap.md')
+    ap.add_argument('--suffix', default='', help='appended to the output file names')
+    ap.add_argument('--legend', default='Pareto front', help="the sweep's legend entry")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     cobra_dir = os.path.join(a.results, 'spmm', 'cobra')
@@ -153,15 +160,22 @@ def main():
     curve = read_csv(os.path.join(cobra_dir, 'cobra_curve', 'cobra_curve.csv')) or []
     cpts = [(float(r['rmse']), float(r['time_ms'])) for r in curve if r['graph'] == a.graph]
     spts = sweep_points(a.sweep, a.graph)
-    if not cpts or not spts:
-        raise SystemExit(f"need the {a.graph} sweep in {a.sweep} and its cobra_curve.csv rows")
-    sf, cf = front(spts), front(cpts)
-    plot_fronts(sf, cf, os.path.join(a.out, 'pareto_eval.pdf'))
+    if not cpts:
+        raise SystemExit(f"need the {a.graph} rows of cobra_curve.csv in {cobra_dir}")
+    fig = os.path.join(a.out, f'pareto_eval{a.suffix}.pdf')
+    if spts:
+        sf, cf = front(spts), front(cpts)
+        plot_fronts(sf, cf, fig, a.legend)
+        about = f"{a.graph} frontier: {len(sf)} of {len(spts)} configurations"
+    else:   # a partial rerun: the gaps of the graphs it has, no figure
+        print(f"no {a.graph} sweep in {a.sweep}: not drawing {fig}")
+        about = f"no {a.graph} sweep, so no figure"
 
     # --- gap ---
     cfg = read_csv(os.path.join(cobra_dir, 'cobra_eval_tuned_configs.csv')) or []
     md = ['# Sec. 6.5: gap to the Pareto frontier (fp16)', '',
-          f"Sweep: `{a.sweep}` ({a.graph} frontier: {len(sf)} of {len(spts)} configurations).",
+          f"Sweep: {a.label}, `{a.sweep}` ({about}).",
+          f"COBRA's points: this run (`{cobra_dir}`: cobra_curve.csv, cobra_eval_tuned_configs.csv).",
           '', '| Graph | Point | COBRA ms | RMSE | Best sweep ms (RMSE <=) | COBRA / best |',
           '|---|---|---|---|---|---|']
     gaps, per_graph, cache = [], {}, {}
@@ -214,7 +228,7 @@ def main():
                f"- Largest: {all_worst[wg]:.3f} ({wg})"]
         if a.graph in all_worst:
             md.append(f"- {a.graph}: largest {all_worst[a.graph]:.3f}")
-    with open(os.path.join(a.out, 'pareto_gap.md'), 'w') as fh:
+    with open(os.path.join(a.out, f'pareto_gap{a.suffix}.md'), 'w') as fh:
         fh.write('\n'.join(md) + '\n')
     print('\n'.join(md))
 

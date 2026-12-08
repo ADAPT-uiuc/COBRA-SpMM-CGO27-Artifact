@@ -40,13 +40,15 @@ def cell(xs, cond=False):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--h100', required=True)
+    ap.add_argument('--h100')
     ap.add_argument('--a100')
     ap.add_argument('--out', required=True)
     a = ap.parse_args()
+    if not (a.h100 or a.a100):
+        ap.error('give --h100, --a100 or both')
     os.makedirs(a.out, exist_ok=True)
 
-    gpus = [('H100', load_spmm(a.h100, 'H100'))] + (
+    gpus = ([('H100', load_spmm(a.h100, 'H100'))] if a.h100 else []) + (
         [('A100', load_spmm(a.a100, 'A100'))] if a.a100 else [])
     # r[(gpu, target, col)] = [(speedup, rel_rmse), ...] over graphs
     r = {(gpu, t, col): ratios(d, col[0], col[1], algo)

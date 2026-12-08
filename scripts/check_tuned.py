@@ -12,12 +12,23 @@
    tie on RMSE or lie within timing noise of each other (Pubmed's plans all take
    0.0427-0.0430 ms), a different plan can be picked without anything being wrong.
 
+The check FAILs if a curve file is missing, if an RMSE or time is not a finite number, or if
+a graph in the run lacks any of its expected thresholds (a partial run). Only the graphs in the
+run are checked, so a run on a subset of the graphs (as the smoke test does) can PASS.
+
 Usage: check_tuned.py <run_dir> <expected_dir> [--time-tol 0.15]
 """
-import argparse, csv, os, sys
+import argparse, csv, math, os, sys
 
 PLAN = ['exe', 'reorder', 'allow_tc', 'cols_per_tile', 'degree_threshold',
         'block_density', 'block_skip', 'tc_acc']
+
+
+def num(x):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return math.nan
 
 
 def load(path, key):
@@ -33,12 +44,17 @@ bad = 0
 for name in ('cobra_curve.csv', 'cobra_curve_bf16.csv'):
     run = load(os.path.join(a.run_dir, 'cobra_curve', name), lambda r: (r['graph'], r['threshold']))
     exp = load(os.path.join(a.expected_dir, name), lambda r: (r['graph'], r['threshold']))
-    if run is None:
-        continue
+    if not run:
+        print(f"  {name}: missing or empty in {os.path.join(a.run_dir, 'cobra_curve')}"); bad += 1; continue
     if exp is None:
         print(f"  {name}: no expected file in {a.expected_dir}"); bad += 1; continue
     rows = plan_bad = rmse_bad = slow = 0
     worst = 0.0
+    graphs = {g for g, _ in run}
+    missing = sorted(k for k in exp if k[0] in graphs and k not in run)
+    for k in missing:
+        print(f"  {name}: {k[0]} threshold {k[1]}: missing from the run")
+    bad += len(missing)
     for k, r in run.items():
         e = exp.get(k)
         if e is None:
@@ -47,12 +63,17 @@ for name in ('cobra_curve.csv', 'cobra_curve_bf16.csv'):
         diff = [f"{c} {r[c]} vs {e[c]}" for c in PLAN if r[c] != e[c]]
         if diff:
             plan_bad += 1; print(f"  {name}: {k[0]} threshold {k[1]}: plan differs: {', '.join(diff)}")
-        if abs(float(r['rmse']) - float(e['rmse'])) > 1e-3 * abs(float(e['rmse'])):
+        rmse, t = num(r['rmse']), num(r['time_ms'])
+        if not (math.isfinite(rmse) and math.isfinite(t) and t > 0):
+            rmse_bad += 1; print(f"  {name}: {k[0]} threshold {k[1]}: RMSE {r['rmse']}, time {r['time_ms']} ms")
+            continue
+        if abs(rmse - float(e['rmse'])) > 1e-3 * abs(float(e['rmse'])):
             rmse_bad += 1; print(f"  {name}: {k[0]} threshold {k[1]}: RMSE {r['rmse']} vs {e['rmse']}")
-        dev = float(r['time_ms']) / float(e['time_ms']) - 1
+        dev = t / float(e['time_ms']) - 1
         worst = max(worst, abs(dev)); slow += abs(dev) > a.time_tol
     bad += plan_bad + rmse_bad
-    print(f"{name}: {rows} tuner plans; plan mismatches {plan_bad}; RMSE mismatches {rmse_bad}; "
+    print(f"{name}: {rows} tuner plans ({len(missing)} missing); plan mismatches {plan_bad}; "
+          f"RMSE mismatches {rmse_bad}; "
           f"largest time deviation {100 * worst:.1f}% ({slow} beyond {100 * a.time_tol:.0f}%)")
 
 run = load(os.path.join(a.run_dir, 'cobra_eval_tuned_configs.csv'),
@@ -75,5 +96,5 @@ elif run:
               f"{float(r['err']):>12.6g}{float(e['err']):>12.6g}{float(r['time']):>10.4f}"
               f"{float(e['time']):>10.4f}{float(r['time']) / float(e['time']):>7.3f}{note}")
 
-print('\nPASS' if not bad else f'\nFAIL ({bad} mismatches in the tuner curve)')
+print('\nPASS' if not bad else f'\nFAIL ({bad} problems in the tuner curve, listed above)')
 sys.exit(1 if bad else 0)

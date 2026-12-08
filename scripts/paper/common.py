@@ -57,17 +57,24 @@ OMITTED = {('A100', 'CuSparse-A2'): {('Reddit', 'bf16'), ('Myciel17', 'bf16')},
            ('A100', 'CuSparse-A2-Pre'): {('Reddit', 'bf16'), ('Myciel17', 'bf16')}}
 
 
-def load_spmm(res_dir, gpu=None):
+# Where each system's CSV is: in a results directory (RUN) and in expected/<gpu>/ (EXPECTED,
+# our testbed's rows, one flat directory).
+RUN = {'cobra': 'spmm/cobra/cobra_eval_tuned.csv', 'cusparse': 'spmm/cobra/cusparse_eval.csv',
+       'SSpMM': 'spmm/sspmm/sspmm.csv', 'FlashSparse': 'spmm/flashsparse/flashsparse.csv',
+       'SparseTIR': 'spmm/sparsetir/sparsetir.csv'}
+EXPECTED = {k: os.path.basename(v) for k, v in RUN.items()}
+
+
+def load_spmm(res_dir, gpu=None, layout=RUN):
     """All SpMM results of one GPU (gpu = 'H100' or 'A100' applies OMITTED).
 
     Returns {'cobra': {(graph, preci): {'high'|'bal'|'low': (time, rmse)}},
              'baselines': {name: {(graph, preci): (time, rmse)}}}; a system whose CSV is
     missing is left out, and the callers skip it.
     """
-    spmm = os.path.join(res_dir, 'spmm')
-    cobra_rows = read_csv(os.path.join(spmm, 'cobra', 'cobra_eval_tuned.csv'))
+    cobra_rows = read_csv(os.path.join(res_dir, layout['cobra']))
     if cobra_rows is None:
-        raise SystemExit(f"missing {spmm}/cobra/cobra_eval_tuned.csv (run_spmm.sh)")
+        raise SystemExit(f"missing {os.path.join(res_dir, layout['cobra'])} (run_spmm.sh)")
     cobra = {}
     for r in cobra_rows:
         cobra.setdefault((r['graph'], r['preci']), {})[r['algo']] = (float(r['time']),
@@ -80,17 +87,16 @@ def load_spmm(res_dir, gpu=None):
         pts.setdefault('bal', pts['low'] if pts['low'] != pts['high'] else pts['high'])
 
     base = {}
-    cus = read_csv(os.path.join(spmm, 'cobra', 'cusparse_eval.csv'))
+    cus = read_csv(os.path.join(res_dir, layout['cusparse']))
     if cus is not None:
         for name, algo in [('CuSparse-A2', 'a2'), ('CuSparse-A3', 'a3'),
                            ('CuSparse-A2-Pre', 'a2_pre'), ('CuSparse-A3-Pre', 'a3_pre')]:
             pts = _index(cus, algo)
             if pts:
                 base[name] = pts
-    for name, path, algo in [('SSpMM', 'sspmm/sspmm.csv', SSPMM_ALGO),
-                             ('FlashSparse', 'flashsparse/flashsparse.csv', FLASHSPARSE_ALGO),
-                             ('SparseTIR', 'sparsetir/sparsetir.csv', None)]:
-        rows = read_csv(os.path.join(spmm, path))
+    for name, algo in [('SSpMM', SSPMM_ALGO), ('FlashSparse', FLASHSPARSE_ALGO),
+                       ('SparseTIR', None)]:
+        rows = read_csv(os.path.join(res_dir, layout[name]))
         if rows is not None:
             base[name] = _index(rows, algo)
     for (g, name), pts in OMITTED.items():
