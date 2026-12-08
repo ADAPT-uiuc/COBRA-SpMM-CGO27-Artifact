@@ -21,7 +21,7 @@ Timings and the memory ablation assume nothing else runs on the GPU.
 ## 2. Getting started
 
 The code and the dataset are archived on Zenodo as one file:
-[10.5281/zenodo.24956121](https://doi.org/10.5281/zenodo.24956121).
+[10.5281/zenodo.24980498](https://doi.org/10.5281/zenodo.24980498).
 
 ```bash
 tar xzf COBRA-SpMM-CGO27-Artifact-*.tar.gz
@@ -138,8 +138,10 @@ preprocessing is not part of the time, like the formatting of every other system
   holds our testbed's SpMM rows for all 8 graphs (`cusparse_eval.csv`, `sspmm.csv`,
   `flashsparse.csv`, `sparsetir.csv`, `cobra_eval_tuned.csv`), and a run with `--subset` or
   `--graphs` compares against them (Sec. 3.2).
-- **COBRA's balanced point (ii)** is picked from the tuner's curve by measured time, so a plan
-  with the same RMSE and a near-identical time can be picked instead.
+- **COBRA's three points** are picked from the tuner's curve: (i) and (iii) at error
+  thresholds 0 and inf, and the balanced point (ii) as the point whose RMSE is closest to the
+  middle of the two on a log scale. They depend only on the RMSEs, so their RMSEs are the same
+  in every run.
 - **GNN accuracy** is from a single seed (42), after 400 epochs.
 
 ## 6. Running single experiments

@@ -8,9 +8,11 @@
      * RMSE must match to a relative 1e-3 (the dense input and the orderings are fixed);
      * time is reported as a ratio and flagged above --time-tol (GPUs and clocks differ).
 2. The three reported points (cobra_eval_tuned_configs.csv: high, bal, low), for
-   information. They are picked from the curve by measured time, so where several plans
-   tie on RMSE or lie within timing noise of each other (Pubmed's plans all take
-   0.0427-0.0430 ms), a different plan can be picked without anything being wrong.
+   information. They are picked from the curve: (i) and (iii) at thresholds 0 and inf, and
+   (ii) by RMSE alone (make_cobra_eval_tuned.py), so when the curve matches, their RMSEs
+   match too. Their times vary like the curve's. Where every plan of a curve has the same
+   RMSE (Myciel17 bf16 on the H100), (ii) is the fastest of them, so another plan with the
+   same RMSE can be picked.
 
 The check FAILs if a curve file is missing, if an RMSE or time is not a finite number, or if
 a graph in the run lacks any of its expected thresholds (a partial run). Only the graphs in the

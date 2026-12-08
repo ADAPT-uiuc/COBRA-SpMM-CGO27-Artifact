@@ -10,7 +10,7 @@ cobra_tune actually emits as its error threshold is swept.
 Three operating points per graph, named to match the eval CSV's convention:
 
     high   most precise      the plan cobra_tune emits at error threshold 0
-    bal    in between        see --mid
+    bal    in between        see --mid (default: by RMSE alone, the same in every run)
     low    most performant   the plan it emits at the unbounded threshold (the largest
                              threshold swept, which saturates every row's budget)
 
@@ -25,11 +25,16 @@ extremes -- so it is the natural "half the error budget" choice on a log scale.
 --mid knee instead takes the point furthest (in normalised log-log space) from
 the chord joining the two extremes, i.e. the corner of the trade-off curve.
 
-Candidates are restricted to the curve's own non-dominated staircase, so the
-middle point is never one that some other tuner point already beats on both
-axes. Where the error axis is degenerate (Myciel17 has just two distinct rmse
-values across 31 points) the middle falls back to the fastest point that matches
-the precise point's error -- same accuracy, less time.
+With logmid, every point of the curve between the two extremes is a candidate and
+the choice depends only on the RMSEs, which every run reproduces exactly, so the
+middle point (and its RMSE) is the same in every run. (An earlier version took the
+candidates from the curve's non-dominated staircase, built with the measured
+runtimes; on graphs where many plans run in almost the same time, timing noise then
+changed which plan was picked.) Ties in RMSE go to the lowest threshold. --mid knee
+uses the measured runtimes, so it can vary between runs. Where the error axis is
+degenerate (every point has the precise point's RMSE, e.g. Myciel17/bf16 on the
+H100) the middle is the fastest point -- same accuracy, less time; its plan can then
+vary between runs, its RMSE cannot.
 
 Output:
     cobra_eval_tuned.csv          graph,preci,algo,pre,err,time,std  (eval schema)
@@ -127,7 +132,10 @@ def main():
         precise = min(pts, key=thr)                     # threshold 0
         fastest = max(pts, key=thr)                     # unbounded threshold
         chosen = {id(precise), id(fastest)}
-        mid = pick_mid([r for r in front if id(r) not in chosen],
+        # logmid: chosen by RMSE alone, from every point (deterministic); knee: from
+        # the measured staircase.
+        cands = front if args.mid == 'knee' else sorted(pts, key=thr)
+        mid = pick_mid([r for r in cands if id(r) not in chosen],
                        precise, fastest, args.mid)
 
         # If the curve has a single row, the two extremes are the same plan; emitting it
